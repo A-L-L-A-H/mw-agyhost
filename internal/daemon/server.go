@@ -1,0 +1,369 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/A-L-L-A-H/mw-agyhost/internal/approvals"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/config"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/discovery"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/policy"
+	dailyreport "github.com/A-L-L-A-H/mw-agyhost/internal/report"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/scheduler"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/store"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/taskos"
+)
+
+type Server struct {
+	Handler func(Envelope) (Envelope, error)
+
+	radar     *discovery.Radar
+	approvals *approvals.Manager
+	scheduler *scheduler.Scheduler
+	audit     *store.AuditLog
+	taskos    *taskos.Client
+	dataDir   string
+	cfg       config.Config
+
+	killMu     sync.RWMutex
+	killSwitch bool
+
+	startMu  sync.Mutex
+	started  bool
+	stopOnce sync.Once
+	stopErr  error
+	auditMu  sync.Mutex
+	reportMu sync.Mutex
+}
+
+type Envelope = struct {
+	Type    string         `json:"type"`
+	Payload map[string]any `json:"payload,omitempty"`
+}
+
+const killSwitchFileName = "kill-switch.json"
+
+func NewServer(cfg config.Config, dataDir string) *Server {
+	if dataDir == "" {
+		dataDir = cfg.Host.DataDir
+	}
+	if dataDir == "" {
+		dataDir = "."
+	}
+	_ = os.MkdirAll(dataDir, 0o700)
+
+	radar := discovery.NewRadar(dataDir)
+	_ = radar.Load()
+	audit, _ := store.NewAuditLog(filepath.Join(dataDir, "audit"))
+
+	s := &Server{
+		radar:      radar,
+		approvals:  approvals.NewManager(),
+		scheduler:  scheduler.New(),
+		audit:      audit,
+		taskos:     taskos.NewClient("http://127.0.0.1:4550"),
+		dataDir:    dataDir,
+		cfg:        cfg,
+		killSwitch: cfg.Safety.KillSwitch,
+	}
+
+	if active, ok := s.loadKillSwitch(); ok {
+		s.killSwitch = active
+		s.cfg.Safety.KillSwitch = active
+	} else if err := s.persistKillSwitch(); err != nil {
+		// Persistence errors are returned by SetKillSwitch and are also visible
+		// through lifecycle Stop. Keep startup usable with in-memory state.
+		s.auditAction("kill-switch.persist", "daemon", map[string]any{"success": false})
+	}
+	s.approvals.KillSwitch(s.KillSwitch())
+	return s
+}
+
+func (s *Server) Start(ctx context.Context) error {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+	if s.started {
+		return nil
+	}
+
+	s.approvals.KillSwitch(s.KillSwitch())
+	s.radar.Start(ctx, s.cfg.Discovery)
+
+	if s.cfg.Reporting.Enabled {
+		_, err := s.scheduler.AddAt(ctx, s.cfg.Reporting.LocalTime, func(jobCtx context.Context) error {
+			_, _, err := s.GenerateReport(jobCtx)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	s.started = true
+	s.auditAction("daemon.start", "daemon", map[string]any{
+		"discovery_enabled": s.cfg.Discovery.Enabled,
+		"reporting_enabled": s.cfg.Reporting.Enabled,
+		"default_tier":      s.cfg.Safety.DefaultTier,
+	})
+	return nil
+}
+
+func (s *Server) Stop() error {
+	s.stopOnce.Do(func() {
+		if s.scheduler != nil {
+			<-s.scheduler.Stop().Done()
+		}
+		if s.radar != nil {
+			if err := s.radar.Save(); err != nil {
+				s.stopErr = err
+			}
+			s.radar.Stop()
+		}
+		if err := s.persistKillSwitch(); err != nil && s.stopErr == nil {
+			s.stopErr = err
+		}
+		s.auditAction("daemon.stop", "daemon", nil)
+	})
+	return s.stopErr
+}
+
+func (s *Server) Radar() *discovery.Radar { return s.radar }
+
+func (s *Server) Approvals() *approvals.Manager { return s.approvals }
+
+func (s *Server) Scheduler() *scheduler.Scheduler { return s.scheduler }
+
+func (s *Server) DataDir() string { return s.dataDir }
+
+func (s *Server) GetDataDir() string { return s.DataDir() }
+
+func (s *Server) AuditLog() *store.AuditLog { return s.audit }
+
+func (s *Server) KillSwitch() bool {
+	s.killMu.RLock()
+	defer s.killMu.RUnlock()
+	return s.killSwitch
+}
+
+func (s *Server) IsKillSwitchActive() bool { return s.KillSwitch() }
+
+func (s *Server) SetKillSwitch(active bool) error {
+	s.killMu.Lock()
+	s.killSwitch = active
+	s.cfg.Safety.KillSwitch = active
+	s.killMu.Unlock()
+
+	if s.approvals != nil {
+		s.approvals.KillSwitch(active)
+	}
+	if err := s.persistKillSwitch(); err != nil {
+		s.auditAction("kill-switch.set", "daemon", map[string]any{"active": active, "persisted": false})
+		return err
+	}
+	s.auditAction("kill-switch.set", "daemon", map[string]any{"active": active, "persisted": true})
+	return nil
+}
+
+func (s *Server) ToggleKillSwitch(active bool) error { return s.SetKillSwitch(active) }
+
+func (s *Server) loadKillSwitch() (bool, bool) {
+	paths := []string{
+		filepath.Join(s.dataDir, "state", killSwitchFileName),
+		filepath.Join(s.dataDir, killSwitchFileName),
+	}
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var active bool
+		if err := json.Unmarshal(b, &active); err == nil {
+			return active, true
+		}
+		var state struct {
+			Active     *bool `json:"active"`
+			KillSwitch *bool `json:"kill_switch"`
+			Enabled    *bool `json:"enabled"`
+		}
+		if err := json.Unmarshal(b, &state); err == nil {
+			for _, v := range []*bool{state.Active, state.KillSwitch, state.Enabled} {
+				if v != nil {
+					return *v, true
+				}
+			}
+		}
+	}
+	return false, false
+}
+
+func (s *Server) persistKillSwitch() error {
+	s.killMu.RLock()
+	active := s.killSwitch
+	s.killMu.RUnlock()
+
+	dir := filepath.Join(s.dataDir, "state")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, killSwitchFileName)
+	b, err := json.MarshalIndent(map[string]bool{"active": active}, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+
+	tmp, err := os.CreateTemp(dir, ".kill-switch-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(b); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return err
+		}
+		if err := os.Rename(tmpPath, path); err != nil {
+			return err
+		}
+	}
+	cleanup = false
+	return nil
+}
+
+func (s *Server) GenerateReport(ctxs ...context.Context) (string, string, error) {
+	ctx := context.Background()
+	if len(ctxs) > 0 && ctxs[0] != nil {
+		ctx = ctxs[0]
+	}
+
+	s.reportMu.Lock()
+	defer s.reportMu.Unlock()
+
+	status := s.taskos.Status(ctx)
+	md, html, err := dailyreport.Generate(dailyreport.Input{
+		DataDir:    s.dataDir,
+		Discovery:  s.radar.GetState(),
+		TaskOS:     status,
+		KillSwitch: s.KillSwitch(),
+	})
+	if err != nil {
+		s.auditAction("report.generate", "daemon", map[string]any{"success": false})
+		return "", "", err
+	}
+	s.auditAction("report.generate", "daemon", map[string]any{
+		"success": true,
+		"md":      md,
+		"html":    html,
+	})
+	return md, html, nil
+}
+
+func (s *Server) Report(ctxs ...context.Context) (string, string, error) {
+	return s.GenerateReport(ctxs...)
+}
+
+func (s *Server) GenerateDailyReport(ctx context.Context) (string, string, error) {
+	return s.GenerateReport(ctx)
+}
+
+func (s *Server) RequestApproval(action string) (*approvals.Request, error) {
+	a, err := policy.Lookup(action)
+	if err != nil {
+		return nil, err
+	}
+	if s.KillSwitch() && a.Tier >= policy.Tier1NotifyAppState {
+		err := errors.New("blocked: kill switch active")
+		s.auditAction("approval.request", "daemon", map[string]any{"action": action, "success": false})
+		return nil, err
+	}
+	if a.NeverAutomat {
+		err := errors.New("blocked: action is never automatable")
+		s.auditAction("approval.request", "daemon", map[string]any{"action": action, "success": false})
+		return nil, err
+	}
+	req, err := s.approvals.Request(action)
+	if err != nil {
+		return nil, err
+	}
+	s.auditAction("approval.request", "daemon", map[string]any{
+		"action": action,
+		"id":     req.ID,
+		"tier":   int(req.Tier),
+		"status": req.Status,
+	})
+	return req, nil
+}
+
+func (s *Server) Request(action string) (*approvals.Request, error) { return s.RequestApproval(action) }
+
+func (s *Server) ApproveRequest(id, typedConfirm string, admin bool) error {
+	if s.KillSwitch() {
+		s.auditAction("approval.approve", "daemon", map[string]any{"id": id, "success": false})
+		return errors.New("blocked: kill switch active")
+	}
+	if err := s.approvals.Approve(id, typedConfirm, admin); err != nil {
+		s.auditAction("approval.approve", "daemon", map[string]any{"id": id, "success": false})
+		return err
+	}
+	s.auditAction("approval.approve", "daemon", map[string]any{"id": id, "success": true})
+	return nil
+}
+
+func (s *Server) Approve(id, typedConfirm string, admin bool) error {
+	return s.ApproveRequest(id, typedConfirm, admin)
+}
+
+func (s *Server) DenyRequest(id string) error {
+	if err := s.approvals.Deny(id); err != nil {
+		s.auditAction("approval.deny", "daemon", map[string]any{"id": id, "success": false})
+		return err
+	}
+	s.auditAction("approval.deny", "daemon", map[string]any{"id": id, "success": true})
+	return nil
+}
+
+func (s *Server) Deny(id string) error { return s.DenyRequest(id) }
+
+func (s *Server) auditAction(action, actor string, meta map[string]any) {
+	if s.audit == nil {
+		return
+	}
+	s.auditMu.Lock()
+	defer s.auditMu.Unlock()
+	_ = s.audit.Append(action, actor, meta)
+}
+
+func (s *Server) Serve(listener net.Listener) error {
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		_ = conn.Close()
+	}
+}

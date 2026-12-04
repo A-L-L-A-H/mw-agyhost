@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0.0",
+  "task_urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W02/T03",
+  "code": "T03",
+  "parent_proof_hashes": [
+    "10965fb39abc23158331c6825693940911945378e0519861a43feeeb00633bdd"
+  ],
+  "commands": [
+    {
+      "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/update",
+      "exit_code": 0,
+      "duration_ms": 3707,
+      "stdout_sha256": "326db836d9ace451c3bd5edd4a79a908289e63d2ad4c2db6645c46d5bd714570",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "redacted_excerpt": "ok  \tgithub.com/A-L-L-A-H/mw-agyhost/internal/update\t1.506s\n\n"
+    }
+  ],
+  "diff_files": [],
+  "owner_files_verified": true,
+  "acceptance_criteria_state": [
+    {
+      "criterion": "Rollback restores prior verified state",
+      "satisfied": true
+    },
+    {
+      "criterion": "Rollback emits audit evidence",
+      "satisfied": true
+    },
+    {
+      "criterion": "Rollback refuses denied mutation",
+      "satisfied": true
+    }
+  ],
+  "commit_sha": null,
+  "model_tier": "deep",
+  "agent_runtime": "cli",
+  "verified_at": "2026-12-04T13:15:20.327Z",
+  "envelope_sha256": "ce6ecd8abf454cb06f3f92a0f240db8c1eb45a5d9a4b6ccb9c6558996b1836ed"
+}

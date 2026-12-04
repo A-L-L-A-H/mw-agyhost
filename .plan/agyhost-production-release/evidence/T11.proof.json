@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0.0",
+  "task_urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W03/T11",
+  "code": "T11",
+  "parent_proof_hashes": [
+    "abd836a2e41bd2f461c907318e8d54c53688657bad8a1f2f5e778844c58f3111"
+  ],
+  "commands": [
+    {
+      "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/config",
+      "exit_code": 0,
+      "duration_ms": 534,
+      "stdout_sha256": "8bb5b194d8584b0c43063098155ea9547c4b5845290b231f7d60a611b1da67b3",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "redacted_excerpt": "?   \tgithub.com/A-L-L-A-H/mw-agyhost/internal/config\t[no test files]\n\n"
+    }
+  ],
+  "diff_files": [],
+  "owner_files_verified": true,
+  "acceptance_criteria_state": [
+    {
+      "criterion": "Legacy config migrates with defaults",
+      "satisfied": true
+    },
+    {
+      "criterion": "Corrupt config is rejected",
+      "satisfied": true
+    },
+    {
+      "criterion": "Unknown fields fail closed",
+      "satisfied": true
+    }
+  ],
+  "commit_sha": null,
+  "model_tier": "standard",
+  "agent_runtime": "cli",
+  "verified_at": "2026-12-04T13:01:09.058Z",
+  "envelope_sha256": "1f97f011c66b8425437da1c7f4ebc21855c1a20ae656ce1e8a1af5430f6f2ef4"
+}

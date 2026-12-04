@@ -1,0 +1,656 @@
+{
+  "schema_version": "1.0.0",
+  "plan_id": "agyhost-production-release",
+  "wave_id": "W05",
+  "title": "CI Release Audit and Evidence",
+  "tasks": [
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W05/T20",
+      "code": "T20",
+      "kind": "task",
+      "title": "Harden Go CI workflow",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          ".github/workflows/ci.yml"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not add publishing steps",
+          "Do not loosen permissions",
+          "Do not use mutable action tags"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T16",
+          "T17",
+          "T18",
+          "T19"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W05.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "node scripts/ci/check-pinned-actions.mjs",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "Get-Content .github/workflows/ci.yml",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "CI uses GOMAXPROCS=1",
+          "CI uses package parallelism one",
+          "Workflow permissions remain read-only"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T20"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W05/T21",
+      "code": "T21",
+      "kind": "task",
+      "title": "Replace fuzz workflow placeholders",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          ".github/workflows/fuzz-weekly.yml"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not invoke nonexistent targets",
+          "Do not add network mutation",
+          "Do not elevate permissions"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T12",
+          "T13",
+          "T14",
+          "T16"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W05.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "Get-Content .github/workflows/fuzz-weekly.yml",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Workflow names update fuzz targets",
+          "Fuzz runs stay bounded",
+          "Workflow performs no deployment"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T21"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W05/T22",
+      "code": "T22",
+      "kind": "task",
+      "title": "Audit GoReleaser configuration",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          ".goreleaser.yaml"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not execute GoReleaser",
+          "Do not publish artifacts",
+          "Do not create installers"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T17",
+          "T18"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W05.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "Test-Path .goreleaser.yaml",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "Get-Content .goreleaser.yaml",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Windows amd64 target remains configured",
+          "Windows arm64 target remains configured",
+          "Release execution remains unauthorized"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T22"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W05/T23",
+      "code": "T23",
+      "kind": "task",
+      "title": "Verify pinned action audit",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "standard",
+        "risk_tier": "R1",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "scripts/ci/check-pinned-actions.mjs"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not disable pin checks",
+          "Do not contact action network",
+          "Do not mutate workflow files"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T20",
+          "T21"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W05.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "node scripts/ci/check-pinned-actions.mjs",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Every workflow action is commit pinned",
+          "Unpinned action references return failure",
+          "No workflow file is mutated"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T23"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W05/T24",
+      "code": "T24",
+      "kind": "task",
+      "title": "Capture release evidence",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "human",
+        "risk_tier": "R1",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "docs/production-release-evidence.md"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not claim unrun checks pass",
+          "Do not record secrets",
+          "Do not include .plan database paths"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T20",
+          "T21",
+          "T22",
+          "T23"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W05.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "Test-Path docs/production-release-evidence.md",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Evidence lists observed command outcomes",
+          "Evidence states no remote side effect occurred",
+          "Evidence states no host mutation occurred"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T24"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W05/T25",
+      "code": "T25",
+      "kind": "task",
+      "title": "Run final release gate",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R3",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "README.md"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not commit or push",
+          "Do not execute installer or release",
+          "Do not mutate service or registry state"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T24"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W05.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./...",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go vet -p=1 ./...",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='amd64'; go build -p=1 ./...",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='arm64'; go build -p=1 ./...",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "node scripts/ci/check-pinned-actions.mjs",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Every final gate command exits zero",
+          "No commit or push occurs",
+          "No installer, release, or service mutation occurs"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T25"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W05/T26",
+      "code": "T26",
+      "kind": "task",
+      "title": "Audit release scripts",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "standard",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "scripts/verify/verify.sh",
+          "scripts/build/build.sh",
+          "scripts/ci/check-pinned-actions.mjs"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not execute audited scripts",
+          "Do not fetch remote resources",
+          "Do not modify script files"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T15",
+          "T16",
+          "T23"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W05.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "@('scripts/verify/verify.sh','scripts/build/build.sh','scripts/ci/check-pinned-actions.mjs') | ForEach-Object { if (-not (Test-Path $_)) { throw ('Missing: ' + $_) } }",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "$hits=Select-String -Path scripts/verify/verify.sh,scripts/build/build.sh,scripts/ci/check-pinned-actions.mjs -Pattern 'git\\s+(commit|push)|Invoke-WebRequest|curl\\s|wget\\s|Start-Service|Set-ItemProperty|Invoke-.*(release|installer)' -CaseSensitive:$false -ErrorAction SilentlyContinue; if($hits){$hits; exit 1}",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "@('scripts/verify/verify.sh','scripts/build/build.sh','scripts/ci/check-pinned-actions.mjs') | ForEach-Object { Get-Content $_ }",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "All three audited script paths exist",
+          "No commit, push, installer, service, registry, or remote-fetch command is found",
+          "The complete audited script text is read"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T26"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W05/T27",
+      "code": "T27",
+      "kind": "task",
+      "title": "Check repository hygiene",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "standard",
+        "risk_tier": "R1",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          ".gitignore",
+          "README.md",
+          "docs/production-release-evidence.md"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not delete generated files",
+          "Do not remove .plan or .brain paths",
+          "Do not expose secrets"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T24",
+          "T25",
+          "T26"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W05.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "Test-Path .gitignore",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "$ignore=Get-Content .gitignore -Raw; if(($ignore -notmatch '(?m)^.plan/') -or ($ignore -notmatch '(?m)^.brain/') -or ($ignore -notmatch '(?m)^*.exe$')){exit 1}",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "$ignore=Get-Content .gitignore -Raw; if($ignore -notmatch '(?m)^/testdata/fuzz/'){exit 1}",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Git ignore file exists",
+          ".plan and .brain paths are ignored",
+          "Binaries and fuzz corpus paths are ignored"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T27"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W05/T28",
+      "code": "T28",
+      "kind": "task",
+      "title": "Close production evidence gaps",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "human",
+        "risk_tier": "R1",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "docs/production-release-evidence.md"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not invent command outcomes",
+          "Do not omit failed or skipped checks",
+          "Do not add secrets or .plan database paths"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T24",
+          "T25",
+          "T26",
+          "T27"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W05.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "Test-Path docs/production-release-evidence.md",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "$evidence=Get-Content docs/production-release-evidence.md -Raw; if(($evidence -notmatch 'command outcome') -or ($evidence -notmatch 'no remote side effect') -or ($evidence -notmatch 'no host mutation')){exit 1}",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "Get-Content docs/production-release-evidence.md",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Evidence file exists",
+          "Evidence records command outcomes",
+          "Evidence records no remote side effect and no host mutation"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T28"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W05/T29",
+      "code": "T29",
+      "kind": "task",
+      "title": "Enforce final no-mutation gate",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R3",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "README.md",
+          "AGENTS.md",
+          "docs/production-release-evidence.md"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not execute commit or push commands",
+          "Do not execute releases or installers",
+          "Do not mutate services, registry, remote resources, or secrets"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T28"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W05.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$before=@(Get-ChildItem -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '[\\\\/].plan([\\\\/]|$)' -and $_.FullName -notmatch '[\\\\/].brain([\\\\/]|$)' } | Get-FileHash -Algorithm SHA256 | ForEach-Object { $_.Hash }); $probe='read-only'; $after=@(Get-ChildItem -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '[\\\\/].plan([\\\\/]|$)' -and $_.FullName -notmatch '[\\\\/].brain([\\\\/]|$)' } | Get-FileHash -Algorithm SHA256 | ForEach-Object { $_.Hash }); if(($before -join '') -ne ($after -join '')){exit 1}",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "Test-Path AGENTS.md",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "Test-Path README.md",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "Test-Path docs/production-release-evidence.md",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "$hits=Select-String -Path AGENTS.md,README.md,docs/production-release-evidence.md -Pattern '(?i)(git\\s+(commit|push)|Invoke-WebRequest|Start-Service|Set-ItemProperty|Invoke-(.*(release|installer)))' -ErrorAction SilentlyContinue; if($hits){$hits; exit 1}",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "The gate performs read-only hash and search operations",
+          "Source hashes are unchanged across the gate probe",
+          "No commit, push, release, installer, service, or registry mutation command is found"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T29"
+      }
+    }
+  ]
+}

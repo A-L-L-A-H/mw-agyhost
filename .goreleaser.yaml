@@ -1,0 +1,52 @@
+title: "A-L-L-A-H Host Assistant"
+project_name: mw-agyhost
+release:
+  github:
+    owner: A-L-L-A-H
+    name: mw-agyhost
+  prerelease: auto
+builds:
+  - id: agy-hostd
+    main: ./cmd/agy-hostd
+    binary: agy-hostd
+    env: [CGO_ENABLED=0]
+    goos: [windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Version={{.Version}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Commit={{.Commit}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.BuildTime={{.Date}}
+  - id: agy-hostctl
+    main: ./cmd/agy-hostctl
+    binary: agy-hostctl
+    env: [CGO_ENABLED=0]
+    goos: [windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Version={{.Version}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Commit={{.Commit}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.BuildTime={{.Date}}
+  - id: agy-host
+    main: ./cmd/agy-host
+    binary: agy-host
+    env: [CGO_ENABLED=0]
+    goos: [windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Version={{.Version}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Commit={{.Commit}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.BuildTime={{.Date}}
+  - id: agy-host-elevated
+    main: ./cmd/agy-host-elevated
+    binary: agy-host-elevated
+    env: [CGO_ENABLED=0]
+    goos: [windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Version={{.Version}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Commit={{.Commit}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.BuildTime={{.Date}}
+archives:
+  - id: default
+    formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+checksum:
+  name_template: "checksums.txt"
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"

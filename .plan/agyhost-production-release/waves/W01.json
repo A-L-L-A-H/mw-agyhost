@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0.0",
+  "plan_id": "agyhost-production-release",
+  "wave_id": "W01",
+  "title": "Repository Baseline",
+  "tasks": [
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W01/T01",
+      "code": "T01",
+      "kind": "task",
+      "title": "Verify repository baseline",
+      "lifecycle": {
+        "status": "done",
+        "delivery_stage": "verified_dev",
+        "model_tier": "deep",
+        "risk_tier": "R1",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "AGENTS.md",
+          "go.mod"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not commit or push",
+          "Do not execute installers",
+          "Do not mutate Windows services"
+        ]
+      },
+      "graph": {
+        "depends_on": []
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W01.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "Test-Path AGENTS.md",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "Test-Path go.mod",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go build -p=1 ./...",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "AGENTS.md exists",
+          "go.mod exists",
+          "Serial Go build exits zero"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T01",
+        "evidence_ref": ".plan/agyhost-production-release/evidence/T01.proof.json"
+      }
+    }
+  ]
+}

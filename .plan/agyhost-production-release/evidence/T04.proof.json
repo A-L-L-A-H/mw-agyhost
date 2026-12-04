@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0.0",
+  "task_urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W02/T04",
+  "code": "T04",
+  "parent_proof_hashes": [
+    "abd836a2e41bd2f461c907318e8d54c53688657bad8a1f2f5e778844c58f3111"
+  ],
+  "commands": [
+    {
+      "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/mesh",
+      "exit_code": 0,
+      "duration_ms": 2291,
+      "stdout_sha256": "23a36cf514aa5dc2cf1585cddf62ff1fe16397ceef99cbf9c12f61e1e998c81a",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "redacted_excerpt": "ok  \tgithub.com/A-L-L-A-H/mw-agyhost/internal/mesh\t0.981s\n\n"
+    }
+  ],
+  "diff_files": [],
+  "owner_files_verified": true,
+  "acceptance_criteria_state": [
+    {
+      "criterion": "Registry accepts IPv4 loopback",
+      "satisfied": true
+    },
+    {
+      "criterion": "Registry accepts IPv6 loopback",
+      "satisfied": true
+    },
+    {
+      "criterion": "Registry rejects wildcard and remote endpoints",
+      "satisfied": true
+    }
+  ],
+  "commit_sha": null,
+  "model_tier": "deep",
+  "agent_runtime": "cli",
+  "verified_at": "2026-12-04T12:59:39.449Z",
+  "envelope_sha256": "063772eb610c715879859e37c79526666bc777bd56e84c73d3815633d723ef92"
+}

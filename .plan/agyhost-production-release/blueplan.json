@@ -1,0 +1,907 @@
+{
+  "plan_id": "agyhost-production-release",
+  "title": "AGY Host Assistant Production Release",
+  "org": "A-L-L-A-H",
+  "repo_name": "mw-agyhost",
+  "target_branch": "main",
+  "default_model_tier": "standard",
+  "adr_summary": "Complete the approved local-first Windows host release with deny-egress defaults, loopback-only IPC, explicit mutation gating, strict updates and rollback, pinned capability trust, daemon and WebHost persistence, Windows discovery verification, serial verification, pinned CI actions, and evidence capture without commit, push, installer execution, service mutation, or remote side effects.",
+  "waves": [
+    {
+      "id": "W01",
+      "title": "Repository Baseline",
+      "depends_on": [],
+      "tasks": [
+        {
+          "code": "T01",
+          "title": "Verify repository baseline",
+          "owner_files": [
+            "AGENTS.md",
+            "go.mod"
+          ],
+          "owner_globs": [],
+          "depends_on": [],
+          "tier": "deep",
+          "risk": "R1",
+          "verify": [
+            "Test-Path AGENTS.md",
+            "Test-Path go.mod",
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go build -p=1 ./..."
+          ],
+          "acceptance_criteria": [
+            "AGENTS.md exists",
+            "go.mod exists",
+            "Serial Go build exits zero"
+          ],
+          "do_not": [
+            "Do not commit or push",
+            "Do not execute installers",
+            "Do not mutate Windows services"
+          ],
+          "spec": "Inventory the existing module and confirm local-first, deny-egress, loopback-only, CGO-disabled, and explicit-mutation constraints. No source mutation is part of this baseline task."
+        }
+      ]
+    },
+    {
+      "id": "W02",
+      "title": "Core Security Implementation",
+      "depends_on": [
+        "W01"
+      ],
+      "tasks": [
+        {
+          "code": "T02",
+          "title": "Implement strict update verifier",
+          "owner_files": [
+            "internal/update/verifier.go",
+            "internal/update/verifier_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T01"
+          ],
+          "tier": "deep",
+          "risk": "R3",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/update"
+          ],
+          "acceptance_criteria": [
+            "Verifier rejects mismatched size",
+            "Verifier rejects mismatched digest",
+            "Verifier rejects untrusted signature"
+          ],
+          "do_not": [
+            "Do not download remote artifacts",
+            "Do not execute package content",
+            "Do not bypass signature verification"
+          ],
+          "spec": "Implement fixed-size, SHA-256, semver, platform, Ed25519 signature, and exact trailing-JSON verification. The verifier must fail closed and accept only local artifacts."
+        },
+        {
+          "code": "T03",
+          "title": "Implement update rollback",
+          "owner_files": [
+            "internal/update/rollback.go",
+            "internal/update/rollback_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T02"
+          ],
+          "tier": "deep",
+          "risk": "R3",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/update"
+          ],
+          "acceptance_criteria": [
+            "Rollback restores prior verified state",
+            "Rollback emits audit evidence",
+            "Rollback refuses denied mutation"
+          ],
+          "do_not": [
+            "Do not delete wildcard paths",
+            "Do not follow reparse points",
+            "Do not execute rollback without approval"
+          ],
+          "spec": "Create exact-path atomic backup and rollback state transitions. Restore prior executable and metadata after activation failure and retain audit evidence."
+        },
+        {
+          "code": "T04",
+          "title": "Implement loopback mesh registry",
+          "owner_files": [
+            "internal/mesh/registry.go",
+            "internal/mesh/registry_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T01"
+          ],
+          "tier": "deep",
+          "risk": "R3",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/mesh"
+          ],
+          "acceptance_criteria": [
+            "Registry accepts IPv4 loopback",
+            "Registry accepts IPv6 loopback",
+            "Registry rejects wildcard and remote endpoints"
+          ],
+          "do_not": [
+            "Do not bind external interfaces",
+            "Do not accept remote endpoints",
+            "Do not make outbound requests"
+          ],
+          "spec": "Implement loopback-only Magpie and TaskOS endpoint discovery with exact address validation, payload bounds, deadlines, and read-only snapshot behavior."
+        },
+        {
+          "code": "T05",
+          "title": "Implement elevated capability broker",
+          "owner_files": [
+            "internal/security/broker.go",
+            "internal/security/broker_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T06"
+          ],
+          "tier": "deep",
+          "risk": "R3",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/security"
+          ],
+          "acceptance_criteria": [
+            "Broker rejects shell payload",
+            "Broker rejects replayed nonce",
+            "Broker requires signed approval evidence"
+          ],
+          "do_not": [
+            "Do not execute free-form shell",
+            "Do not elevate without explicit confirmation",
+            "Do not expose remote endpoints"
+          ],
+          "spec": "Restrict elevated entrypoint verbs to allowlisted capability operations with bounded payloads, nonce replay checks, and signed-plan evidence."
+        },
+        {
+          "code": "T06",
+          "title": "Pin capability public keys",
+          "owner_files": [
+            "internal/security/capability_token.go",
+            "internal/security/capability_token_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T01"
+          ],
+          "tier": "deep",
+          "risk": "R3",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/security"
+          ],
+          "acceptance_criteria": [
+            "Verify rejects unpinned key",
+            "Verify rejects replayed nonce",
+            "Verify rejects expired or future token"
+          ],
+          "do_not": [
+            "Do not fetch trust keys remotely",
+            "Do not accept unknown public keys",
+            "Do not downgrade verification"
+          ],
+          "spec": "Add embedded trusted Ed25519 public-key pins and validate nonce, timestamps, capability allowlist, signature, and replay state consistently."
+        }
+      ]
+    },
+    {
+      "id": "W03",
+      "title": "Host Integration",
+      "depends_on": [
+        "W02"
+      ],
+      "tasks": [
+        {
+          "code": "T07",
+          "title": "Persist daemon kill switch",
+          "owner_files": [
+            "internal/daemon/server.go",
+            "internal/daemon/server_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T04",
+            "T05",
+            "T06"
+          ],
+          "tier": "deep",
+          "risk": "R3",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/daemon"
+          ],
+          "acceptance_criteria": [
+            "Kill switch write persists",
+            "Kill switch load restores state",
+            "Kill switch cancels pending approvals"
+          ],
+          "do_not": [
+            "Do not mutate Windows service state",
+            "Do not write remote state",
+            "Do not follow reparse points"
+          ],
+          "spec": "Use daemon SetKillSwitch to atomically persist local state and propagate it to approval manager. Startup and shutdown must remain repeat-safe."
+        },
+        {
+          "code": "T08",
+          "title": "Route WebHost mutation through daemon",
+          "owner_files": [
+            "internal/webhost/server.go",
+            "internal/webhost/server_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T07",
+            "T06"
+          ],
+          "tier": "deep",
+          "risk": "R3",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/webhost"
+          ],
+          "acceptance_criteria": [
+            "WebHost listener remains loopback",
+            "Kill switch route persists daemon state",
+            "Mutation rejects missing approval evidence"
+          ],
+          "do_not": [
+            "Do not expose remote hosts",
+            "Do not accept unbound mutations",
+            "Do not store credentials plaintext"
+          ],
+          "spec": "Bind loopback only and route kill-switch writes through daemon persistence with Host, cookie, method, and policy checks."
+        },
+        {
+          "code": "T09",
+          "title": "Complete approval evidence protocol",
+          "owner_files": [
+            "internal/approvals/manager.go",
+            "internal/approvals/manager_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T06"
+          ],
+          "tier": "deep",
+          "risk": "R3",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/approvals ./internal/policy"
+          ],
+          "acceptance_criteria": [
+            "Tier3 approval supplies signed plan evidence",
+            "Tier3 approval supplies explicit confirmation",
+            "Tier3 approval rejects replay"
+          ],
+          "do_not": [
+            "Do not approve anti-replay exceptions",
+            "Do not approve without admin and CONFIRM",
+            "Do not mutate approval state on kill switch false"
+          ],
+          "spec": "Supply all fields required by policy.Evaluate for Tier3 actions and consume nonce or request identity once only."
+        },
+        {
+          "code": "T10",
+          "title": "Verify Windows discovery",
+          "owner_files": [
+            "internal/discovery/radar_windows.go",
+            "internal/discovery/radar_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T01"
+          ],
+          "tier": "deep",
+          "risk": "R2",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='amd64'; go test -p=1 -count=1 ./internal/discovery"
+          ],
+          "acceptance_criteria": [
+            "Unknown processes remain unverified",
+            "Native Windows APIs are used",
+            "Discovery performs no service mutation"
+          ],
+          "do_not": [
+            "Do not install or mutate services",
+            "Do not query remote hosts",
+            "Do not follow reparse points"
+          ],
+          "spec": "Verify WinVerifyTrust, TCP table, and process handling behavior. Unknown or inconsistent state must remain unverified."
+        },
+        {
+          "code": "T11",
+          "title": "Complete config migration tests",
+          "owner_files": [
+            "internal/config/migrate.go",
+            "internal/config/schema.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T01"
+          ],
+          "tier": "standard",
+          "risk": "R2",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/config"
+          ],
+          "acceptance_criteria": [
+            "Legacy config migrates with defaults",
+            "Corrupt config is rejected",
+            "Unknown fields fail closed"
+          ],
+          "do_not": [
+            "Do not write outside local config path",
+            "Do not preserve remote endpoint values",
+            "Do not enable telemetry or mutation"
+          ],
+          "spec": "Keep default Tier0, mutation disabled, kill switch off, telemetry disabled, and deny-egress during config migration."
+        }
+      ]
+    },
+    {
+      "id": "W04",
+      "title": "Tests and Cross-platform Verification",
+      "depends_on": [
+        "W03"
+      ],
+      "tasks": [
+        {
+          "code": "T12",
+          "title": "Run update and manifest fuzz target",
+          "owner_files": [
+            "internal/update/update_test.go",
+            "internal/update/manifest.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T02",
+            "T03"
+          ],
+          "tier": "deep",
+          "risk": "R1",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/update -run '^$' -fuzz FuzzUpdateManifestParse -fuzztime=3s"
+          ],
+          "acceptance_criteria": [
+            "Fuzz target exits zero",
+            "No panic is produced",
+            "Malformed trailing JSON is rejected"
+          ],
+          "do_not": [
+            "Do not fuzz remote downloads",
+            "Do not execute package content",
+            "Do not leave corpus in git scope"
+          ],
+          "spec": "Add and run bounded update manifest fuzz coverage for truncation, malformed JSON, remote URLs, signature corruption, and trailing values."
+        },
+        {
+          "code": "T13",
+          "title": "Run mesh registry fuzz target",
+          "owner_files": [
+            "internal/mesh/mesh_fuzz_test.go",
+            "internal/mesh/registry_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T04"
+          ],
+          "tier": "deep",
+          "risk": "R1",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/mesh -run '^$' -fuzz FuzzLoopbackRegistry -fuzztime=3s"
+          ],
+          "acceptance_criteria": [
+            "Fuzz target exits zero",
+            "No panic is produced",
+            "No non-loopback listener is accepted"
+          ],
+          "do_not": [
+            "Do not open listeners from fuzz input",
+            "Do not query DNS",
+            "Do not leave corpus in git scope"
+          ],
+          "spec": "Fuzz loopback endpoint parsing and ensure remote, wildcard, malformed, and oversized inputs remain rejected."
+        },
+        {
+          "code": "T14",
+          "title": "Run broker fuzz target",
+          "owner_files": [
+            "internal/security/broker_fuzz_test.go",
+            "internal/security/broker_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T05"
+          ],
+          "tier": "deep",
+          "risk": "R2",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/security -run '^$' -fuzz FuzzCapabilityBroker -fuzztime=3s"
+          ],
+          "acceptance_criteria": [
+            "Fuzz target exits zero",
+            "No external process is executed",
+            "Malformed capability payloads fail closed"
+          ],
+          "do_not": [
+            "Do not execute capabilities",
+            "Do not shell parse fuzz input",
+            "Do not leave corpus in git scope"
+          ],
+          "spec": "Fuzz pure broker validation only. Seeds cover replay, shell text, unknown verbs, malformed plans, and oversized payloads."
+        },
+        {
+          "code": "T15",
+          "title": "Run full Go test suite",
+          "owner_files": [
+            "scripts/verify/verify.sh"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T07",
+            "T08",
+            "T09",
+            "T10",
+            "T11",
+            "T12",
+            "T13",
+            "T14"
+          ],
+          "tier": "deep",
+          "risk": "R2",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./..."
+          ],
+          "acceptance_criteria": [
+            "All packages pass serial tests",
+            "No live network test runs",
+            "No Windows service state changes"
+          ],
+          "do_not": [
+            "Do not run installers",
+            "Do not push or commit",
+            "Do not mutate host state"
+          ],
+          "spec": "Run all unit and integration tests under GOMAXPROCS=1 and CGO_ENABLED=0 with package parallelism set to one."
+        },
+        {
+          "code": "T16",
+          "title": "Run Go vet and formatting checks",
+          "owner_files": [
+            ".golangci.yml",
+            "scripts/build/build.sh"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T15"
+          ],
+          "tier": "standard",
+          "risk": "R1",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go vet -p=1 ./...",
+            "gofmt -l ."
+          ],
+          "acceptance_criteria": [
+            "Go vet exits zero",
+            "gofmt reports no files",
+            "No CGO dependency remains"
+          ],
+          "do_not": [
+            "Do not alter source during formatting checks",
+            "Do not execute service commands",
+            "Do not emit binaries"
+          ],
+          "spec": "Verify static correctness and formatting serially. Formatting output must be empty."
+        },
+        {
+          "code": "T17",
+          "title": "Cross-build Windows amd64",
+          "owner_files": [
+            "cmd/agy-host/main.go",
+            "cmd/agy-hostd/main.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T15"
+          ],
+          "tier": "deep",
+          "risk": "R2",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='amd64'; go build -p=1 ./..."
+          ],
+          "acceptance_criteria": [
+            "Windows amd64 build exits zero",
+            "CGO stays disabled",
+            "No worktree binary is retained"
+          ],
+          "do_not": [
+            "Do not execute built binaries",
+            "Do not mutate Windows services",
+            "Do not publish artifacts"
+          ],
+          "spec": "Perform the Windows amd64 cross-build in serial CGO-disabled mode and stop on first failure."
+        },
+        {
+          "code": "T18",
+          "title": "Cross-build Windows arm64",
+          "owner_files": [
+            "cmd/agy-host-elevated/main.go",
+            "cmd/agy-hostctl/main.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T15"
+          ],
+          "tier": "deep",
+          "risk": "R2",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='arm64'; go build -p=1 ./..."
+          ],
+          "acceptance_criteria": [
+            "Windows arm64 build exits zero",
+            "CGO stays disabled",
+            "No worktree binary is retained"
+          ],
+          "do_not": [
+            "Do not execute built binaries",
+            "Do not mutate Windows services",
+            "Do not publish artifacts"
+          ],
+          "spec": "Perform the Windows arm64 cross-build in serial CGO-disabled mode and stop on first failure."
+        },
+        {
+          "code": "T19",
+          "title": "Record targeted race availability",
+          "owner_files": [
+            "internal/policy/policy_test.go",
+            "internal/ipc/ipc_test.go"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T15"
+          ],
+          "tier": "deep",
+          "risk": "R2",
+          "verify": [
+            "$gcc=(Get-Command gcc -ErrorAction SilentlyContinue); if(-not $gcc){ Write-Output 'RACE_BLOCKED_MISSING_GCC'; exit 0 }; $env:GOMAXPROCS='1'; $env:CGO_ENABLED='1'; go test -race -p=1 -count=1 ./internal/policy ./internal/security ./internal/approvals ./internal/ipc ./internal/webhost"
+          ],
+          "acceptance_criteria": [
+            "Race suite exits zero when GCC is available",
+            "Missing GCC is recorded explicitly",
+            "No host mutation occurs"
+          ],
+          "do_not": [
+            "Do not run race suite in parallel",
+            "Do not execute elevated broker",
+            "Do not mutate host state"
+          ],
+          "spec": "Run the targeted race suite if a native C compiler is available. If GCC is absent, emit RACE_BLOCKED_MISSING_GCC and stop without claiming race success."
+        }
+      ]
+    },
+    {
+      "id": "W05",
+      "title": "CI Release Audit and Evidence",
+      "depends_on": [
+        "W04"
+      ],
+      "tasks": [
+        {
+          "code": "T20",
+          "title": "Harden Go CI workflow",
+          "owner_files": [
+            ".github/workflows/ci.yml"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T16",
+            "T17",
+            "T18",
+            "T19"
+          ],
+          "tier": "deep",
+          "risk": "R2",
+          "verify": [
+            "node scripts/ci/check-pinned-actions.mjs",
+            "Get-Content .github/workflows/ci.yml"
+          ],
+          "acceptance_criteria": [
+            "CI uses GOMAXPROCS=1",
+            "CI uses package parallelism one",
+            "Workflow permissions remain read-only"
+          ],
+          "do_not": [
+            "Do not add publishing steps",
+            "Do not loosen permissions",
+            "Do not use mutable action tags"
+          ],
+          "spec": "Preserve pinned actions and add serial Go test, vet, formatting, race, and Windows cross-build checks."
+        },
+        {
+          "code": "T21",
+          "title": "Replace fuzz workflow placeholders",
+          "owner_files": [
+            ".github/workflows/fuzz-weekly.yml"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T12",
+            "T13",
+            "T14",
+            "T16"
+          ],
+          "tier": "deep",
+          "risk": "R2",
+          "verify": [
+            "Get-Content .github/workflows/fuzz-weekly.yml"
+          ],
+          "acceptance_criteria": [
+            "Workflow names update fuzz targets",
+            "Fuzz runs stay bounded",
+            "Workflow performs no deployment"
+          ],
+          "do_not": [
+            "Do not invoke nonexistent targets",
+            "Do not add network mutation",
+            "Do not elevate permissions"
+          ],
+          "spec": "Replace placeholder jobs with bounded update, mesh, and broker fuzz targets using pinned actions and read-only permissions."
+        },
+        {
+          "code": "T22",
+          "title": "Audit GoReleaser configuration",
+          "owner_files": [
+            ".goreleaser.yaml"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T17",
+            "T18"
+          ],
+          "tier": "deep",
+          "risk": "R2",
+          "verify": [
+            "Test-Path .goreleaser.yaml",
+            "Get-Content .goreleaser.yaml"
+          ],
+          "acceptance_criteria": [
+            "Windows amd64 target remains configured",
+            "Windows arm64 target remains configured",
+            "Release execution remains unauthorized"
+          ],
+          "do_not": [
+            "Do not execute GoReleaser",
+            "Do not publish artifacts",
+            "Do not create installers"
+          ],
+          "spec": "Audit Windows target definitions, CGO-disabled build settings, checksum generation, and release promotion boundaries."
+        },
+        {
+          "code": "T23",
+          "title": "Verify pinned action audit",
+          "owner_files": [
+            "scripts/ci/check-pinned-actions.mjs"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T20",
+            "T21"
+          ],
+          "tier": "standard",
+          "risk": "R1",
+          "verify": [
+            "node scripts/ci/check-pinned-actions.mjs"
+          ],
+          "acceptance_criteria": [
+            "Every workflow action is commit pinned",
+            "Unpinned action references return failure",
+            "No workflow file is mutated"
+          ],
+          "do_not": [
+            "Do not disable pin checks",
+            "Do not contact action network",
+            "Do not mutate workflow files"
+          ],
+          "spec": "Verify the local action pin audit script rejects mutable tags and reports exact workflow locations."
+        },
+        {
+          "code": "T24",
+          "title": "Capture release evidence",
+          "owner_files": [
+            "docs/production-release-evidence.md"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T20",
+            "T21",
+            "T22",
+            "T23"
+          ],
+          "tier": "human",
+          "risk": "R1",
+          "verify": [
+            "Test-Path docs/production-release-evidence.md"
+          ],
+          "acceptance_criteria": [
+            "Evidence lists observed command outcomes",
+            "Evidence states no remote side effect occurred",
+            "Evidence states no host mutation occurred"
+          ],
+          "do_not": [
+            "Do not claim unrun checks pass",
+            "Do not record secrets",
+            "Do not include .plan database paths"
+          ],
+          "spec": "Record exact command outcomes, timestamps, failed checks, and explicit prohibited mutations not performed."
+        },
+        {
+          "code": "T25",
+          "title": "Run final release gate",
+          "owner_files": [
+            "README.md"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T24"
+          ],
+          "tier": "deep",
+          "risk": "R3",
+          "verify": [
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./...",
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go vet -p=1 ./...",
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='amd64'; go build -p=1 ./...",
+            "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='arm64'; go build -p=1 ./...",
+            "node scripts/ci/check-pinned-actions.mjs"
+          ],
+          "acceptance_criteria": [
+            "Every final gate command exits zero",
+            "No commit or push occurs",
+            "No installer, release, or service mutation occurs"
+          ],
+          "do_not": [
+            "Do not commit or push",
+            "Do not execute installer or release",
+            "Do not mutate service or registry state"
+          ],
+          "spec": "Require every local verification command to pass before evidence is accepted. Stop on first failure and leave mutation posture off."
+        },
+        {
+          "code": "T26",
+          "title": "Audit release scripts",
+          "owner_files": [
+            "scripts/verify/verify.sh",
+            "scripts/build/build.sh",
+            "scripts/ci/check-pinned-actions.mjs"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T15",
+            "T16",
+            "T23"
+          ],
+          "tier": "standard",
+          "risk": "R2",
+          "verify": [
+            "@('scripts/verify/verify.sh','scripts/build/build.sh','scripts/ci/check-pinned-actions.mjs') | ForEach-Object { if (-not (Test-Path $_)) { throw ('Missing: ' + $_) } }",
+            "$hits=Select-String -Path scripts/verify/verify.sh,scripts/build/build.sh,scripts/ci/check-pinned-actions.mjs -Pattern 'git\\s+(commit|push)|Invoke-WebRequest|curl\\s|wget\\s|Start-Service|Set-ItemProperty|Invoke-.*(release|installer)' -CaseSensitive:$false -ErrorAction SilentlyContinue; if($hits){$hits; exit 1}",
+            "@('scripts/verify/verify.sh','scripts/build/build.sh','scripts/ci/check-pinned-actions.mjs') | ForEach-Object { Get-Content $_ }"
+          ],
+          "acceptance_criteria": [
+            "All three audited script paths exist",
+            "No commit, push, installer, service, registry, or remote-fetch command is found",
+            "The complete audited script text is read"
+          ],
+          "do_not": [
+            "Do not execute audited scripts",
+            "Do not fetch remote resources",
+            "Do not modify script files"
+          ],
+          "spec": "Audit the existing verification, build, and pinned-action scripts for mutation and remote-side-effect commands. Report findings without executing or changing scripts."
+        },
+        {
+          "code": "T27",
+          "title": "Check repository hygiene",
+          "owner_files": [
+            ".gitignore",
+            "README.md",
+            "docs/production-release-evidence.md"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T24",
+            "T25",
+            "T26"
+          ],
+          "tier": "standard",
+          "risk": "R1",
+          "verify": [
+            "Test-Path .gitignore",
+            "$ignore=Get-Content .gitignore -Raw; if(($ignore -notmatch '(?m)^.plan/') -or ($ignore -notmatch '(?m)^.brain/') -or ($ignore -notmatch '(?m)^*.exe$')){exit 1}",
+            "$ignore=Get-Content .gitignore -Raw; if($ignore -notmatch '(?m)^/testdata/fuzz/'){exit 1}"
+          ],
+          "acceptance_criteria": [
+            "Git ignore file exists",
+            ".plan and .brain paths are ignored",
+            "Binaries and fuzz corpus paths are ignored"
+          ],
+          "do_not": [
+            "Do not delete generated files",
+            "Do not remove .plan or .brain paths",
+            "Do not expose secrets"
+          ],
+          "spec": "Add local ignore rules for plan state, brain state, compiled binaries, and fuzz corpus. Inspect only; do not initialize Git or alter host state."
+        },
+        {
+          "code": "T28",
+          "title": "Close production evidence gaps",
+          "owner_files": [
+            "docs/production-release-evidence.md"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T24",
+            "T25",
+            "T26",
+            "T27"
+          ],
+          "tier": "human",
+          "risk": "R1",
+          "verify": [
+            "Test-Path docs/production-release-evidence.md",
+            "$evidence=Get-Content docs/production-release-evidence.md -Raw; if(($evidence -notmatch 'command outcome') -or ($evidence -notmatch 'no remote side effect') -or ($evidence -notmatch 'no host mutation')){exit 1}",
+            "Get-Content docs/production-release-evidence.md"
+          ],
+          "acceptance_criteria": [
+            "Evidence file exists",
+            "Evidence records command outcomes",
+            "Evidence records no remote side effect and no host mutation"
+          ],
+          "do_not": [
+            "Do not invent command outcomes",
+            "Do not omit failed or skipped checks",
+            "Do not add secrets or .plan database paths"
+          ],
+          "spec": "Complete the evidence record with exact command outcomes, timestamps, failed checks, skipped checks, and explicit statements that no remote side effect or host mutation occurred."
+        },
+        {
+          "code": "T29",
+          "title": "Enforce final no-mutation gate",
+          "owner_files": [
+            "README.md",
+            "AGENTS.md",
+            "docs/production-release-evidence.md"
+          ],
+          "owner_globs": [],
+          "depends_on": [
+            "T28"
+          ],
+          "tier": "deep",
+          "risk": "R3",
+          "verify": [
+            "$before=@(Get-ChildItem -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '[\\\\/].plan([\\\\/]|$)' -and $_.FullName -notmatch '[\\\\/].brain([\\\\/]|$)' } | Get-FileHash -Algorithm SHA256 | ForEach-Object { $_.Hash }); $probe='read-only'; $after=@(Get-ChildItem -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '[\\\\/].plan([\\\\/]|$)' -and $_.FullName -notmatch '[\\\\/].brain([\\\\/]|$)' } | Get-FileHash -Algorithm SHA256 | ForEach-Object { $_.Hash }); if(($before -join '') -ne ($after -join '')){exit 1}",
+            "Test-Path AGENTS.md",
+            "Test-Path README.md",
+            "Test-Path docs/production-release-evidence.md",
+            "$hits=Select-String -Path AGENTS.md,README.md,docs/production-release-evidence.md -Pattern '(?i)(git\\s+(commit|push)|Invoke-WebRequest|Start-Service|Set-ItemProperty|Invoke-(.*(release|installer)))' -ErrorAction SilentlyContinue; if($hits){$hits; exit 1}"
+          ],
+          "acceptance_criteria": [
+            "The gate performs read-only hash and search operations",
+            "Source hashes are unchanged across the gate probe",
+            "No commit, push, release, installer, service, or registry mutation command is found"
+          ],
+          "do_not": [
+            "Do not execute commit or push commands",
+            "Do not execute releases or installers",
+            "Do not mutate services, registry, remote resources, or secrets"
+          ],
+          "spec": "Apply the final read-only gate. Hash source files around a read-only probe and search policy/evidence text for prohibited mutation commands. This task must not change repository or host state."
+        }
+      ]
+    }
+  ]
+}

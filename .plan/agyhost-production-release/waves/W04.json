@@ -1,0 +1,475 @@
+{
+  "schema_version": "1.0.0",
+  "plan_id": "agyhost-production-release",
+  "wave_id": "W04",
+  "title": "Tests and Cross-platform Verification",
+  "tasks": [
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W04/T12",
+      "code": "T12",
+      "kind": "task",
+      "title": "Run update and manifest fuzz target",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R1",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/update/update_test.go",
+          "internal/update/manifest.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not fuzz remote downloads",
+          "Do not execute package content",
+          "Do not leave corpus in git scope"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T02",
+          "T03"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W04.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/update -run '^$' -fuzz FuzzUpdateManifestParse -fuzztime=3s",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Fuzz target exits zero",
+          "No panic is produced",
+          "Malformed trailing JSON is rejected"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T12"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W04/T13",
+      "code": "T13",
+      "kind": "task",
+      "title": "Run mesh registry fuzz target",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R1",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/mesh/mesh_fuzz_test.go",
+          "internal/mesh/registry_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not open listeners from fuzz input",
+          "Do not query DNS",
+          "Do not leave corpus in git scope"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T04"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W04.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/mesh -run '^$' -fuzz FuzzLoopbackRegistry -fuzztime=3s",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Fuzz target exits zero",
+          "No panic is produced",
+          "No non-loopback listener is accepted"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T13"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W04/T14",
+      "code": "T14",
+      "kind": "task",
+      "title": "Run broker fuzz target",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/security/broker_fuzz_test.go",
+          "internal/security/broker_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not execute capabilities",
+          "Do not shell parse fuzz input",
+          "Do not leave corpus in git scope"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T05"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W04.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/security -run '^$' -fuzz FuzzCapabilityBroker -fuzztime=3s",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Fuzz target exits zero",
+          "No external process is executed",
+          "Malformed capability payloads fail closed"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T14"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W04/T15",
+      "code": "T15",
+      "kind": "task",
+      "title": "Run full Go test suite",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "scripts/verify/verify.sh"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not run installers",
+          "Do not push or commit",
+          "Do not mutate host state"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T07",
+          "T08",
+          "T09",
+          "T10",
+          "T11",
+          "T12",
+          "T13",
+          "T14"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W04.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./...",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "All packages pass serial tests",
+          "No live network test runs",
+          "No Windows service state changes"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T15"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W04/T16",
+      "code": "T16",
+      "kind": "task",
+      "title": "Run Go vet and formatting checks",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "standard",
+        "risk_tier": "R1",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          ".golangci.yml",
+          "scripts/build/build.sh"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not alter source during formatting checks",
+          "Do not execute service commands",
+          "Do not emit binaries"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T15"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W04.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go vet -p=1 ./...",
+            "expected_exit_code": 0
+          },
+          {
+            "cmd": "gofmt -l .",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Go vet exits zero",
+          "gofmt reports no files",
+          "No CGO dependency remains"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T16"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W04/T17",
+      "code": "T17",
+      "kind": "task",
+      "title": "Cross-build Windows amd64",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "cmd/agy-host/main.go",
+          "cmd/agy-hostd/main.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not execute built binaries",
+          "Do not mutate Windows services",
+          "Do not publish artifacts"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T15"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W04.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='amd64'; go build -p=1 ./...",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Windows amd64 build exits zero",
+          "CGO stays disabled",
+          "No worktree binary is retained"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T17"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W04/T18",
+      "code": "T18",
+      "kind": "task",
+      "title": "Cross-build Windows arm64",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "cmd/agy-host-elevated/main.go",
+          "cmd/agy-hostctl/main.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not execute built binaries",
+          "Do not mutate Windows services",
+          "Do not publish artifacts"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T15"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W04.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='arm64'; go build -p=1 ./...",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Windows arm64 build exits zero",
+          "CGO stays disabled",
+          "No worktree binary is retained"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T18"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W04/T19",
+      "code": "T19",
+      "kind": "task",
+      "title": "Record targeted race availability",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/policy/policy_test.go",
+          "internal/ipc/ipc_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not run race suite in parallel",
+          "Do not execute elevated broker",
+          "Do not mutate host state"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T15"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W04.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$gcc=(Get-Command gcc -ErrorAction SilentlyContinue); if(-not $gcc){ Write-Output 'RACE_BLOCKED_MISSING_GCC'; exit 0 }; $env:GOMAXPROCS='1'; $env:CGO_ENABLED='1'; go test -race -p=1 -count=1 ./internal/policy ./internal/security ./internal/approvals ./internal/ipc ./internal/webhost",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Race suite exits zero when GCC is available",
+          "Missing GCC is recorded explicitly",
+          "No host mutation occurs"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T19"
+      }
+    }
+  ]
+}

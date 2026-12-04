@@ -1,0 +1,298 @@
+{
+  "schema_version": "1.0.0",
+  "plan_id": "agyhost-production-release",
+  "wave_id": "W02",
+  "title": "Core Security Implementation",
+  "tasks": [
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W02/T02",
+      "code": "T02",
+      "kind": "task",
+      "title": "Implement strict update verifier",
+      "lifecycle": {
+        "status": "done",
+        "delivery_stage": "verified_dev",
+        "model_tier": "deep",
+        "risk_tier": "R3",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/update/verifier.go",
+          "internal/update/verifier_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not download remote artifacts",
+          "Do not execute package content",
+          "Do not bypass signature verification"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T01"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W02.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/update",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Verifier rejects mismatched size",
+          "Verifier rejects mismatched digest",
+          "Verifier rejects untrusted signature"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T02",
+        "evidence_ref": ".plan/agyhost-production-release/evidence/T02.proof.json"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W02/T03",
+      "code": "T03",
+      "kind": "task",
+      "title": "Implement update rollback",
+      "lifecycle": {
+        "status": "done",
+        "delivery_stage": "verified_dev",
+        "model_tier": "deep",
+        "risk_tier": "R3",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/update/rollback.go",
+          "internal/update/rollback_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not delete wildcard paths",
+          "Do not follow reparse points",
+          "Do not execute rollback without approval"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T02"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W02.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/update",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Rollback restores prior verified state",
+          "Rollback emits audit evidence",
+          "Rollback refuses denied mutation"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T03",
+        "evidence_ref": ".plan/agyhost-production-release/evidence/T03.proof.json"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W02/T04",
+      "code": "T04",
+      "kind": "task",
+      "title": "Implement loopback mesh registry",
+      "lifecycle": {
+        "status": "done",
+        "delivery_stage": "verified_dev",
+        "model_tier": "deep",
+        "risk_tier": "R3",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/mesh/registry.go",
+          "internal/mesh/registry_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not bind external interfaces",
+          "Do not accept remote endpoints",
+          "Do not make outbound requests"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T01"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W02.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/mesh",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Registry accepts IPv4 loopback",
+          "Registry accepts IPv6 loopback",
+          "Registry rejects wildcard and remote endpoints"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T04",
+        "evidence_ref": ".plan/agyhost-production-release/evidence/T04.proof.json"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W02/T05",
+      "code": "T05",
+      "kind": "task",
+      "title": "Implement elevated capability broker",
+      "lifecycle": {
+        "status": "done",
+        "delivery_stage": "verified_dev",
+        "model_tier": "deep",
+        "risk_tier": "R3",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/security/broker.go",
+          "internal/security/broker_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not execute free-form shell",
+          "Do not elevate without explicit confirmation",
+          "Do not expose remote endpoints"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T06"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W02.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/security",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Broker rejects shell payload",
+          "Broker rejects replayed nonce",
+          "Broker requires signed approval evidence"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T05",
+        "evidence_ref": ".plan/agyhost-production-release/evidence/T05.proof.json"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W02/T06",
+      "code": "T06",
+      "kind": "task",
+      "title": "Pin capability public keys",
+      "lifecycle": {
+        "status": "done",
+        "delivery_stage": "verified_dev",
+        "model_tier": "deep",
+        "risk_tier": "R3",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/security/capability_token.go",
+          "internal/security/capability_token_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not fetch trust keys remotely",
+          "Do not accept unknown public keys",
+          "Do not downgrade verification"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T01"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W02.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/security",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Verify rejects unpinned key",
+          "Verify rejects replayed nonce",
+          "Verify rejects expired or future token"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T06",
+        "evidence_ref": ".plan/agyhost-production-release/evidence/T06.proof.json"
+      }
+    }
+  ]
+}

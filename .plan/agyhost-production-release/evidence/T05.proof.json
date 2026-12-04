@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0.0",
+  "task_urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W02/T05",
+  "code": "T05",
+  "parent_proof_hashes": [
+    "48cdbe5b58dd008de6769d84beaefa1e2dadd1274fb27c41cffea6e039baac56"
+  ],
+  "commands": [
+    {
+      "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/security",
+      "exit_code": 0,
+      "duration_ms": 2338,
+      "stdout_sha256": "e5833bbcd4bdbe50082bd5e1f01cfbb527b71a21ea761031e5ab5b8ab0de097c",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "redacted_excerpt": "ok  \tgithub.com/A-L-L-A-H/mw-agyhost/internal/security\t1.014s\n\n"
+    }
+  ],
+  "diff_files": [],
+  "owner_files_verified": true,
+  "acceptance_criteria_state": [
+    {
+      "criterion": "Broker rejects shell payload",
+      "satisfied": true
+    },
+    {
+      "criterion": "Broker rejects replayed nonce",
+      "satisfied": true
+    },
+    {
+      "criterion": "Broker requires signed approval evidence",
+      "satisfied": true
+    }
+  ],
+  "commit_sha": null,
+  "model_tier": "deep",
+  "agent_runtime": "cli",
+  "verified_at": "2026-12-04T13:07:12.314Z",
+  "envelope_sha256": "c70f33de41dd8512c0725dfdd8326da714659567846ac7185b36e9845cdca30c"
+}

@@ -1,0 +1,6 @@
+title: "Gitleaks allowlist"
+allowlist:
+  paths:
+    - go.sum
+    - ".*\\.md$"
+    - ".gitleaks.toml"

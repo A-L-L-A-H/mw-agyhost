@@ -1,0 +1,74 @@
+{
+  "schema_version": "1.0.0",
+  "plan_id": "agyhost-production-release",
+  "title": "AGY Host Assistant Production Release",
+  "repo": {
+    "org": "A-L-L-A-H",
+    "name": "mw-agyhost",
+    "target_branch": "main"
+  },
+  "adr_file": ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md",
+  "execution_policy": {
+    "max_attempts_per_task": 2,
+    "default_model_tier": "standard",
+    "escalation_chain": [
+      "fast",
+      "standard",
+      "deep",
+      "human"
+    ],
+    "require_clean_scope": true,
+    "auto_commit": false
+  },
+  "projections": {
+    "github_fold_mode": "wave",
+    "taskos_project": "agyhost-production-release",
+    "orm_project_code": "agyhost-production-release"
+  },
+  "waves": [
+    {
+      "id": "W01",
+      "title": "Repository Baseline",
+      "wave_file": ".plan/agyhost-production-release/waves/W01.json",
+      "spec_file": ".plan/agyhost-production-release/specs/W01.md",
+      "depends_on": []
+    },
+    {
+      "id": "W02",
+      "title": "Core Security Implementation",
+      "wave_file": ".plan/agyhost-production-release/waves/W02.json",
+      "spec_file": ".plan/agyhost-production-release/specs/W02.md",
+      "depends_on": [
+        "W01"
+      ]
+    },
+    {
+      "id": "W03",
+      "title": "Host Integration",
+      "wave_file": ".plan/agyhost-production-release/waves/W03.json",
+      "spec_file": ".plan/agyhost-production-release/specs/W03.md",
+      "depends_on": [
+        "W02"
+      ]
+    },
+    {
+      "id": "W04",
+      "title": "Tests and Cross-platform Verification",
+      "wave_file": ".plan/agyhost-production-release/waves/W04.json",
+      "spec_file": ".plan/agyhost-production-release/specs/W04.md",
+      "depends_on": [
+        "W03"
+      ]
+    },
+    {
+      "id": "W05",
+      "title": "CI Release Audit and Evidence",
+      "wave_file": ".plan/agyhost-production-release/waves/W05.json",
+      "spec_file": ".plan/agyhost-production-release/specs/W05.md",
+      "depends_on": [
+        "W04"
+      ]
+    }
+  ],
+  "documents": []
+}

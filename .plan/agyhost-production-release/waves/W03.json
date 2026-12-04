@@ -1,0 +1,298 @@
+{
+  "schema_version": "1.0.0",
+  "plan_id": "agyhost-production-release",
+  "wave_id": "W03",
+  "title": "Host Integration",
+  "tasks": [
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W03/T07",
+      "code": "T07",
+      "kind": "task",
+      "title": "Persist daemon kill switch",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R3",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/daemon/server.go",
+          "internal/daemon/server_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not mutate Windows service state",
+          "Do not write remote state",
+          "Do not follow reparse points"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T04",
+          "T05",
+          "T06"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W03.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/daemon",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Kill switch write persists",
+          "Kill switch load restores state",
+          "Kill switch cancels pending approvals"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T07"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W03/T08",
+      "code": "T08",
+      "kind": "task",
+      "title": "Route WebHost mutation through daemon",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R3",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/webhost/server.go",
+          "internal/webhost/server_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not expose remote hosts",
+          "Do not accept unbound mutations",
+          "Do not store credentials plaintext"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T07",
+          "T06"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W03.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/webhost",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "WebHost listener remains loopback",
+          "Kill switch route persists daemon state",
+          "Mutation rejects missing approval evidence"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T08"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W03/T09",
+      "code": "T09",
+      "kind": "task",
+      "title": "Complete approval evidence protocol",
+      "lifecycle": {
+        "status": "todo",
+        "delivery_stage": "local",
+        "model_tier": "deep",
+        "risk_tier": "R3",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/approvals/manager.go",
+          "internal/approvals/manager_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not approve anti-replay exceptions",
+          "Do not approve without admin and CONFIRM",
+          "Do not mutate approval state on kill switch false"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T06"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W03.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/approvals ./internal/policy",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Tier3 approval supplies signed plan evidence",
+          "Tier3 approval supplies explicit confirmation",
+          "Tier3 approval rejects replay"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T09"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W03/T10",
+      "code": "T10",
+      "kind": "task",
+      "title": "Verify Windows discovery",
+      "lifecycle": {
+        "status": "done",
+        "delivery_stage": "verified_dev",
+        "model_tier": "deep",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/discovery/radar_windows.go",
+          "internal/discovery/radar_test.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not install or mutate services",
+          "Do not query remote hosts",
+          "Do not follow reparse points"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T01"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W03.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; $env:GOOS='windows'; $env:GOARCH='amd64'; go test -p=1 -count=1 ./internal/discovery",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Unknown processes remain unverified",
+          "Native Windows APIs are used",
+          "Discovery performs no service mutation"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T10",
+        "evidence_ref": ".plan/agyhost-production-release/evidence/T10.proof.json"
+      }
+    },
+    {
+      "urn": "urn:mw:work:A-L-L-A-H/mw-agyhost:agyhost-production-release:W03/T11",
+      "code": "T11",
+      "kind": "task",
+      "title": "Complete config migration tests",
+      "lifecycle": {
+        "status": "done",
+        "delivery_stage": "verified_dev",
+        "model_tier": "standard",
+        "risk_tier": "R2",
+        "attempts": 0
+      },
+      "governance": {
+        "owner_files": [
+          "internal/config/migrate.go",
+          "internal/config/schema.go"
+        ],
+        "owner_globs": [],
+        "invariants": [],
+        "do_not": [
+          "Do not write outside local config path",
+          "Do not preserve remote endpoint values",
+          "Do not enable telemetry or mutation"
+        ]
+      },
+      "graph": {
+        "depends_on": [
+          "T01"
+        ]
+      },
+      "knowledge": {
+        "spec_files": [
+          ".plan/agyhost-production-release/specs/W03.md"
+        ],
+        "adr_files": [
+          ".plan/agyhost-production-release/ADR-001-agyhost-production-release.md"
+        ],
+        "invariant_urns": [],
+        "doc_urns": []
+      },
+      "verification": {
+        "commands": [
+          {
+            "cmd": "$env:GOMAXPROCS='1'; $env:CGO_ENABLED='0'; go test -p=1 -count=1 ./internal/config",
+            "expected_exit_code": 0
+          }
+        ],
+        "acceptance_criteria": [
+          "Legacy config migrates with defaults",
+          "Corrupt config is rejected",
+          "Unknown fields fail closed"
+        ]
+      },
+      "projections": {
+        "taskos_code": "T11",
+        "evidence_ref": ".plan/agyhost-production-release/evidence/T11.proof.json"
+      }
+    }
+  ]
+}

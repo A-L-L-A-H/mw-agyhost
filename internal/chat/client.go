@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -55,6 +58,11 @@ func DefaultProviders() []ProviderConfig {
 	}
 }
 
+// endpointLadder is the ordered fallback list of chat endpoints tried for
+// every provider. All endpoints are read-only from the host-assistant's
+// perspective: they only generate completions, they never mutate state.
+var endpointLadder = []string{"/chat/completions", "/responses", "/messages"}
+
 func (c *Client) ChatStream(ctx context.Context, messages []Message) <-chan StreamChunk {
 	out := make(chan StreamChunk, 16)
 	go func() {
@@ -77,21 +85,40 @@ func (c *Client) ChatStream(ctx context.Context, messages []Message) <-chan Stre
 }
 
 func (c *Client) tryProvider(ctx context.Context, p ProviderConfig, messages []Message, out chan<- StreamChunk) error {
-	if !strings.HasPrefix(p.BaseURL, "http://127.0.0.1") && !strings.HasPrefix(p.BaseURL, "http://localhost") {
-		return errors.New("non-loopback provider blocked")
+	if err := ValidateLoopbackBaseURL(p.BaseURL); err != nil {
+		return err
 	}
 
+	var lastErr error
+	for _, endpoint := range endpointLadder {
+		err := c.tryEndpoint(ctx, p, endpoint, messages, out)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+	}
+	return lastErr
+}
+
+func (c *Client) tryEndpoint(ctx context.Context, p ProviderConfig, endpoint string, messages []Message, out chan<- StreamChunk) error {
 	reqBody := map[string]any{
 		"model":    p.Model,
 		"messages": messages,
 		"stream":   true,
+	}
+	switch endpoint {
+	case "/responses":
+		reqBody["input"] = messages
+		reqBody["messages"] = nil
+	case "/messages":
+		reqBody["max_tokens"] = 4096
 	}
 	b, err := json.Marshal(reqBody)
 	if err != nil {
 		return err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL+"/chat/completions", bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(p.BaseURL, "/")+endpoint, bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
@@ -108,10 +135,11 @@ func (c *Client) tryProvider(ctx context.Context, p ProviderConfig, messages []M
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("provider %s returned %d", p.Name, resp.StatusCode)
+		return fmt.Errorf("provider %s endpoint %s returned %d", p.Name, endpoint, resp.StatusCode)
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
@@ -122,18 +150,8 @@ func (c *Client) tryProvider(ctx context.Context, p ProviderConfig, messages []M
 			out <- StreamChunk{Done: true}
 			return nil
 		}
-		var delta struct {
-			Choices []struct {
-				Delta struct {
-					Content string `json:"content"`
-				} `json:"delta"`
-			} `json:"choices"`
-		}
-		if err := json.Unmarshal([]byte(data), &delta); err != nil {
-			continue
-		}
-		if len(delta.Choices) > 0 && delta.Choices[0].Delta.Content != "" {
-			out <- StreamChunk{Content: delta.Choices[0].Delta.Content}
+		if content := extractDeltaContent(data); content != "" {
+			out <- StreamChunk{Content: content}
 		}
 	}
 	if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
@@ -141,4 +159,203 @@ func (c *Client) tryProvider(ctx context.Context, p ProviderConfig, messages []M
 	}
 	out <- StreamChunk{Done: true}
 	return nil
+}
+
+// extractDeltaContent understands the chat-completions, responses, and
+// messages stream shapes.
+func extractDeltaContent(data string) string {
+	var envelope struct {
+		Type     string          `json:"type"`
+		DeltaRaw json.RawMessage `json:"delta"`
+		Choices  []struct {
+			Delta struct {
+				Content string `json:"content"`
+			} `json:"delta"`
+		} `json:"choices"`
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal([]byte(data), &envelope); err != nil {
+		return ""
+	}
+	if len(envelope.Choices) > 0 && envelope.Choices[0].Delta.Content != "" {
+		return envelope.Choices[0].Delta.Content
+	}
+	if len(envelope.DeltaRaw) > 0 {
+		var deltaText string
+		if err := json.Unmarshal(envelope.DeltaRaw, &deltaText); err == nil && deltaText != "" {
+			return deltaText
+		}
+		var deltaObj struct {
+			Content string `json:"content"`
+		}
+		if err := json.Unmarshal(envelope.DeltaRaw, &deltaObj); err == nil && deltaObj.Content != "" {
+			return deltaObj.Content
+		}
+	}
+	if envelope.Message.Content != "" {
+		return envelope.Message.Content
+	}
+	for _, c := range envelope.Content {
+		if c.Text != "" {
+			return c.Text
+		}
+	}
+	return ""
+}
+
+// GetModels fetches the model catalogue from the first reachable local
+// provider and reports the selected model plus any safety warnings.
+func (c *Client) GetModels() (ModelsResponse, error) {
+	result := ModelsResponse{Models: []ModelInfo{}, Warnings: []string{}}
+	var lastErr error
+	for _, p := range c.providers {
+		if err := ValidateLoopbackBaseURL(p.BaseURL); err != nil {
+			lastErr = err
+			continue
+		}
+		models, err := c.fetchModels(ctxBackground(), p)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		result.Provider = p.Name
+		result.Models = models
+		result.Selected = p.Model
+		result.Warnings = append(result.Warnings, ModelWarnings(models)...)
+		return result, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no models available")
+	}
+	return result, lastErr
+}
+
+func (c *Client) fetchModels(ctx context.Context, p ProviderConfig) ([]ModelInfo, error) {
+	url := strings.TrimRight(p.BaseURL, "/") + "/models"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if p.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.APIKey)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("provider %s returned %d for /models", p.Name, resp.StatusCode)
+	}
+	var payload struct {
+		Data []struct {
+			ID      string `json:"id"`
+			Name    string `json:"name"`
+			OwnedBy string `json:"owned_by"`
+		} `json:"data"`
+		Models []struct {
+			ID      string `json:"id"`
+			Name    string `json:"name"`
+			OwnedBy string `json:"owned_by"`
+		} `json:"models"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, err
+	}
+	models := []ModelInfo{}
+	for _, m := range payload.Data {
+		models = append(models, ModelInfo{ID: m.ID, Name: m.Name, OwnedBy: m.OwnedBy, Group: strings.HasPrefix(m.ID, "group/"), FS: m.ID == "group/fs"})
+	}
+	for _, m := range payload.Models {
+		models = append(models, ModelInfo{ID: m.ID, Name: m.Name, OwnedBy: m.OwnedBy, Group: strings.HasPrefix(m.ID, "group/"), FS: m.ID == "group/fs"})
+	}
+	if len(models) == 0 {
+		return nil, fmt.Errorf("provider %s returned no models", p.Name)
+	}
+	return models, nil
+}
+
+// ModelWarnings returns warnings for models that need explicit opt-in.
+func ModelWarnings(models []ModelInfo) []string {
+	warnings := []string{}
+	for _, m := range models {
+		if m.FS {
+			warnings = append(warnings, fmt.Sprintf("model %q enables filesystem access; opt-in only", m.ID))
+			continue
+		}
+		if m.Group {
+			warnings = append(warnings, fmt.Sprintf("model %q belongs to the group namespace and may require opt-in", m.ID))
+		}
+	}
+	return warnings
+}
+
+func ctxBackground() context.Context {
+	return context.Background()
+}
+
+// ValidateLoopbackBaseURL strictly validates that a provider base URL targets
+// a loopback host with an explicit valid port.
+//
+// Only the plain-HTTP scheme is accepted. Every local provider this assistant
+// talks to (Magpie, Ollama, LM Studio) speaks plain HTTP on loopback, and
+// accepting HTTPS would imply trusting a local certificate authority that the
+// host assistant has no reason to trust. Failing closed here keeps the egress
+// posture "loopback-only, no TLS trust store involvement".
+func ValidateLoopbackBaseURL(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return errors.New("provider base URL is empty")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid provider base URL: %w", err)
+	}
+	if u.Scheme != "http" {
+		return fmt.Errorf("provider base URL scheme %q is not allowed", u.Scheme)
+	}
+	if u.User != nil {
+		return errors.New("provider base URL must not contain user info")
+	}
+	if u.RawQuery != "" || u.ForceQuery {
+		return errors.New("provider base URL must not contain a query string")
+	}
+	if u.Fragment != "" {
+		return errors.New("provider base URL must not contain a fragment")
+	}
+	if u.Host == "" {
+		return errors.New("provider base URL must include a host")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return errors.New("provider base URL must include a host")
+	}
+	portText := u.Port()
+	if portText == "" {
+		return errors.New("provider base URL must include an explicit port")
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("provider base URL has invalid port %q", portText)
+	}
+	if !isLoopbackHost(host) {
+		return fmt.Errorf("provider host %q is not loopback", host)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback()
 }

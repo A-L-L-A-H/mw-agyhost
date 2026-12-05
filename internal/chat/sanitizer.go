@@ -50,15 +50,34 @@ func IsReadOnlyAllowed(capability string) bool {
 	return allowedReadOnlyTools[capability]
 }
 
+// mutatingCapabilities are capabilities that change host state. A chat
+// proposal is an untrusted AI artifact: it may only ever name a read-only
+// tool. Mutating capabilities require a signed DryRunPlan and explicit
+// approval through the approval broker, so they are rejected here as well as
+// being absent from the read-only allowlist (defence in depth).
+var mutatingCapabilities = map[string]bool{
+	"elevated.broker":          true,
+	"update.apply":             true,
+	"quarantine.restore":       true,
+	"taskos.observatory.start": true,
+	"report.generate":          true,
+}
+
+// RejectShellProposals rejects any proposal that names a shell, wildcard, or
+// otherwise mutating capability. It fails closed: only capabilities that are
+// absent from both the mutating set and the banned-substring list survive.
 func RejectShellProposals(p *CapabilityProposal) error {
 	if p == nil {
 		return nil
 	}
-	lower := strings.ToLower(p.Capability)
+	lower := strings.ToLower(strings.TrimSpace(p.Capability))
 	for _, banned := range []string{"exec", "shell", "cmd", "powershell", "bash", "delete", "rm", "format"} {
 		if strings.Contains(lower, banned) {
 			return errors.New("shell or destructive capability rejected")
 		}
+	}
+	if mutatingCapabilities[lower] {
+		return errors.New("mutating capability requires signed approval, not a chat proposal")
 	}
 	return nil
 }

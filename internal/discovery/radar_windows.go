@@ -10,6 +10,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func getProcessInfo(port int) (int, string, string) {
+	return getProcessInfoWindows(port)
+}
+
+func verifyAuthenticode(path string) bool {
+	return verifyAuthenticodeWindows(path)
+}
+
 func getProcessInfoWindows(port int) (int, string, string) {
 	pid := findPIDByPort(port)
 	if pid == 0 {
@@ -161,7 +169,8 @@ func tcpPortFromOwnerPIDRow(row []byte) int {
 	// convert by swapping that 16-bit value to host byte order.
 	raw := binary.LittleEndian.Uint32(row[8:12])
 	port := swapUint16(uint16(raw & 0xffff))
-	if port < 1 || port > 65535 {
+	// port is uint16, range 0-65535 is guaranteed by type; check only for 0
+	if port == 0 {
 		return 0
 	}
 	return int(port)
@@ -171,12 +180,14 @@ func swapUint16(v uint16) uint16 {
 	return (v << 8) | (v >> 8)
 }
 
+// getProcessExePathFromHandle is the canonical path resolver; getProcessExePath
+// is kept for potential external callers and tests.
 func getProcessExePath(pid int) string {
 	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return ""
 	}
-	defer windows.CloseHandle(handle)
+	_ = windows.CloseHandle(handle) // best effort
 	creationTime, ok := getProcessCreationTime(handle)
 	if !ok || !processIdentityStillMatches(pid, creationTime) {
 		return ""
@@ -222,7 +233,7 @@ func getProcessOwner(pid int) string {
 	if err != nil {
 		return ""
 	}
-	defer windows.CloseHandle(handle)
+	_ = windows.CloseHandle(handle) // best effort
 	creationTime, ok := getProcessCreationTime(handle)
 	if !ok || !processIdentityStillMatches(pid, creationTime) {
 		return ""

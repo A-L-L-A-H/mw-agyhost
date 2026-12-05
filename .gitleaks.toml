@@ -1,6 +1,8 @@
-title: "Gitleaks allowlist"
-allowlist:
-  paths:
-    - go.sum
-    - ".*\\.md$"
-    - ".gitleaks.toml"
+title = "Gitleaks allowlist"
+
+[allowlist]
+paths = [
+  'go\.sum$',
+  '.*\.md$',
+  '^\.gitleaks\.toml$',
+]

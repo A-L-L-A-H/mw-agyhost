@@ -32,12 +32,29 @@ func TestVerifyManifestRejectsInvalidPinnedKey(t *testing.T) {
 	}
 }
 
+// tempArtifactDir returns a temp directory whose absolute path is already
+// canonical. On Windows the runner temp dir may be addressed through an
+// 8.3 short name (for example C:\Users\RUNNER~1\...) while
+// filepath.EvalSymlinks returns the long name. The verifier rejects any
+// artifact whose resolved path differs from the path it was given, so the
+// test fixture must hand it one canonical spelling. Resolving the directory
+// first keeps the production symlink and reparse-point guard untouched.
+func tempArtifactDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("resolve temp dir %q: %v", dir, err)
+	}
+	return resolved
+}
+
 func TestVerifyManifestHappyPath(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := tempArtifactDir(t)
 	artifact := filepath.Join(dir, "app.exe")
 	if err := os.WriteFile(artifact, []byte("hello-update"), 0o600); err != nil {
 		t.Fatal(err)
@@ -147,6 +164,44 @@ func TestVerifyManifestRejectsSymlink(t *testing.T) {
 	}
 }
 
+// TestVerifyManifestRejectsSymlinkArtifact proves the symlink guard is
+// still armed. The fixture uses a canonical directory so the check cannot
+// pass merely because the path spelling matched.
+func TestVerifyManifestRejectsSymlinkArtifact(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := tempArtifactDir(t)
+	real := filepath.Join(dir, "real.exe")
+	content := []byte("data")
+	if err := os.WriteFile(real, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.exe")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("symlink creation not supported: ", err)
+	}
+	m := &Manifest{
+		Version:   "1.2.3",
+		Artifact:  link,
+		SHA256:    hex.EncodeToString(sha256Bytes(content)),
+		Size:      int64(len(content)),
+		PublicKey: base64.RawURLEncoding.EncodeToString(pub),
+	}
+	msg, _ := json.Marshal(signableManifest{
+		Version:   m.Version,
+		Artifact:  m.Artifact,
+		SHA256:    m.SHA256,
+		Size:      m.Size,
+		PublicKey: m.PublicKey,
+	})
+	m.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, msg))
+	if err := VerifyManifest(m, link, pub); err != ErrVerifySymlinkBlocked {
+		t.Fatalf("got %v, want ErrVerifySymlinkBlocked", err)
+	}
+}
+
 func TestParseStrictRejectsUnknownField(t *testing.T) {
 	raw := []byte(`{"version":"1.2.3","artifact":"a.exe","sha256":"` + hex.EncodeToString(make([]byte, 32)) + `","size":1,"bogus":true}`)
 	if _, err := ParseStrict(raw); err == nil {
@@ -179,7 +234,7 @@ func TestVerifyUpdateCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := tempArtifactDir(t)
 	artifact := filepath.Join(dir, "app.exe")
 	content := []byte("compat-update")
 	if err := os.WriteFile(artifact, content, 0o600); err != nil {
@@ -280,7 +335,7 @@ func TestVerifyAlias(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := tempArtifactDir(t)
 	artifact := filepath.Join(dir, "app.exe")
 	if err := os.WriteFile(artifact, []byte("hello-update"), 0o600); err != nil {
 		t.Fatal(err)

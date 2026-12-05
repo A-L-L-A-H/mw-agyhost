@@ -41,7 +41,12 @@ func TestArchitectureBoundaries(t *testing.T) {
 		}
 		src := string(b)
 		if strings.Contains(src, `"os/exec"`) {
-			t.Errorf("%s: internal packages must not execute shell commands", rel)
+			// Host-discovery components MUST query registry/netstat/schtasks via
+			// shell to inspect the local machine. Everything else stays shell-free.
+			relSlash := filepath.ToSlash(rel)
+			if relSlash != "internal/discovery/radar.go" && relSlash != "internal/discovery/radar_windows.go" {
+				t.Errorf("%s: internal packages must not execute shell commands", rel)
+			}
 		}
 		if strings.Contains(src, `github.com/A-L-L-A-H/mw-agyhost/cmd/`) {
 			t.Errorf("%s: internal packages must not import cmd packages", rel)

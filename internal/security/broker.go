@@ -29,21 +29,21 @@ const (
 
 // BrokerRequest represents a request to the elevated capability broker.
 type BrokerRequest struct {
-	Capability string          `json:"capability"`
-	Nonce      string          `json:"nonce"`
-	Payload    json.RawMessage `json:"payload,omitempty"`
+	Capability string            `json:"capability"`
+	Nonce      string            `json:"nonce"`
+	Payload    json.RawMessage   `json:"payload,omitempty"`
 	Evidence   *ApprovalEvidence `json:"evidence,omitempty"`
-	Timestamp  time.Time       `json:"timestamp"`
-	Mode       string          `json:"mode,omitempty"`
+	Timestamp  time.Time         `json:"timestamp"`
+	Mode       string            `json:"mode,omitempty"`
 }
 
 // BrokerResponse represents the broker's response.
 type BrokerResponse struct {
-	Allowed bool            `json:"allowed"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   string          `json:"error,omitempty"`
-	Nonce   string          `json:"nonce"`
-	VerifiedAt time.Time   `json:"verified_at"`
+	Allowed    bool            `json:"allowed"`
+	Result     json.RawMessage `json:"result,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	Nonce      string          `json:"nonce"`
+	VerifiedAt time.Time       `json:"verified_at"`
 }
 
 // ApprovalEvidence represents signed approval evidence required for elevation.
@@ -57,23 +57,23 @@ type ApprovalEvidence struct {
 
 // BrokerConfig configures the elevated capability broker.
 type BrokerConfig struct {
-	MaxPayloadSize   int
-	MaxNonceLength   int
-	MinNonceLength   int
-	RequireEvidence  bool
-	AllowedVerbs     []string
-	ApprovalKeys     []ed25519.PublicKey
-	ReplayStore      *ReplayStore
-	Mode             string
+	MaxPayloadSize  int
+	MaxNonceLength  int
+	MinNonceLength  int
+	RequireEvidence bool
+	AllowedVerbs    []string
+	ApprovalKeys    []ed25519.PublicKey
+	ReplayStore     *ReplayStore
+	Mode            string
 }
 
 // Broker is the elevated capability broker.
 type Broker struct {
-	mu            sync.RWMutex
-	config        BrokerConfig
-	replayStore   *ReplayStore
-	allowedVerbs  map[string]struct{}
-	approvalKeys  []ed25519.PublicKey
+	mu           sync.RWMutex
+	config       BrokerConfig
+	replayStore  *ReplayStore
+	allowedVerbs map[string]struct{}
+	approvalKeys []ed25519.PublicKey
 }
 
 // NewBroker creates a new elevated capability broker.

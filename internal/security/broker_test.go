@@ -63,7 +63,7 @@ func TestBrokerRejectsReplayedNonce(t *testing.T) {
 
 func TestBrokerRequiresSignedApprovalEvidence(t *testing.T) {
 	broker := NewBroker(BrokerConfig{
-		Mode:       BrokerModeStrict,
+		Mode:            BrokerModeStrict,
 		RequireEvidence: true,
 	})
 
@@ -154,7 +154,7 @@ func TestBrokerRejectsInvalidNonce(t *testing.T) {
 
 func TestBrokerRejectsOversizedPayload(t *testing.T) {
 	broker := NewBroker(BrokerConfig{
-		Mode:          BrokerModeStrict,
+		Mode:           BrokerModeStrict,
 		MaxPayloadSize: 100,
 	})
 
@@ -238,7 +238,7 @@ func TestBrokerRejectsOldTimestamp(t *testing.T) {
 
 func TestBrokerAuditModeAllowsWithoutEvidence(t *testing.T) {
 	broker := NewBroker(BrokerConfig{
-		Mode:        BrokerModeAudit,
+		Mode:            BrokerModeAudit,
 		RequireEvidence: false,
 	})
 

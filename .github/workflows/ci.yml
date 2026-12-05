@@ -50,7 +50,7 @@ jobs:
         env:
           GOMAXPROCS: '1'
           CGO_ENABLED: '0'
-        run: go test -p=1 -count=1 -coverprofile=coverage.out ./...
+        run: go test -p=1 -count=1 "-coverprofile=coverage.out" ./...
       - name: Coverage gates
         if: runner.os == 'Linux'
         run: |
@@ -111,10 +111,20 @@ jobs:
           go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
           gosec -no-fail -fmt=sarif -out=gosec.sarif ./...
       - name: Upload gosec SARIF
+        if: github.event_name == 'pull_request'
         uses: github/codeql-action/upload-sarif@3c3833e0f8c1c83d449a7478aa59c036a9165498 # v3.29.11
+        continue-on-error: true
         with:
           sarif_file: gosec.sarif
           category: gosec
+      - name: Upload gosec SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gosec-sarif
+          path: gosec.sarif
+          retention-days: 30
+          if-no-files-found: ignore
       - name: cyclonedx-gomod (SBOM)
         run: |
           go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@latest
@@ -127,10 +137,20 @@ jobs:
           output-format: sarif
           output-file: grype.sarif
       - name: Upload grype SARIF
+        if: github.event_name == 'pull_request'
         uses: github/codeql-action/upload-sarif@3c3833e0f8c1c83d449a7478aa59c036a9165498 # v3.29.11
+        continue-on-error: true
         with:
           sarif_file: grype.sarif
           category: grype
+      - name: Upload grype SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: grype-sarif
+          path: grype.sarif
+          retention-days: 30
+          if-no-files-found: ignore
 
   docker-validate:
     runs-on: ubuntu-24.04

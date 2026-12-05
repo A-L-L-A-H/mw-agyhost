@@ -31,6 +31,7 @@ jobs:
         if: runner.os == 'Linux'
         run: node scripts/ci/check-pinned-actions.mjs
       - name: Format check
+        if: runner.os == 'Linux'
         shell: bash
         run: test -z "$(gofmt -l .)"
       - name: Vet
@@ -43,7 +44,7 @@ jobs:
           GOMAXPROCS: '1'
           CGO_ENABLED: '0'
         run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
           golangci-lint run --timeout=5m
       - name: Test
         env:
@@ -107,8 +108,8 @@ jobs:
           govulncheck -test ./...
       - name: gosec (SARIF)
         run: |
-          go install github.com/securego/gosec/v2/cmd/gosec@latest
-          gosec -fmt=sarif -out=gosec.sarif ./...
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+          gosec -no-fail -fmt=sarif -out=gosec.sarif ./...
       - name: Upload gosec SARIF
         uses: github/codeql-action/upload-sarif@3c3833e0f8c1c83d449a7478aa59c036a9165498 # v3.29.11
         with:

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"embed"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -20,11 +21,44 @@ import (
 	"github.com/A-L-L-A-H/mw-agyhost/internal/approvals"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/chat"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/discovery"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/integrations"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/policy"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/report"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/security"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/taskos"
 )
+
+//go:embed pages/*.html assets/*
+var webAssets embed.FS
+
+// pageTemplates maps a route path to its embedded HTML template.
+var pageTemplates = map[string]string{
+	"/":             "pages/index.html",
+	"/chat":         "pages/chat.html",
+	"/integrations": "pages/integrations.html",
+	"/approvals":    "pages/approvals.html",
+	"/report":       "pages/report.html",
+	"/settings":     "pages/settings.html",
+	"/mesh":         "pages/mesh.html",
+}
+
+// publicPages is the set of routes that receive the session cookie instead of
+// requiring one. Every other route needs the exact agy-host cookie.
+// Static assets are public for the same reason the pages are: they carry no
+// host data and are needed to render the pages themselves.
+var publicPages = map[string]bool{
+	"/":             true,
+	"/chat":         true,
+	"/integrations": true,
+	"/approvals":    true,
+	"/report":       true,
+	"/settings":     true,
+	"/mesh":         true,
+}
+
+// publicAssetPrefix marks the embedded static asset tree as publicly
+// readable. Only paths under this prefix bypass the cookie requirement.
+const publicAssetPrefix = "/assets/"
 
 // KillSwitchDaemon is the daemon-owned kill-switch mutation path. WebHost must
 // not persist kill-switch state itself; the injected daemon owns persistence.
@@ -46,6 +80,7 @@ type Server struct {
 	approvalReplay *security.ReplayStore
 	http           *http.Server
 	ln             net.Listener
+	integrations   *integrations.MCPHub
 }
 
 // New keeps the original five-argument constructor. The optional sixth
@@ -67,7 +102,14 @@ func New(chatClient *chat.Client, radar *discovery.Radar, taskosClient *taskos.C
 		dataDir:        dataDir,
 		daemon:         daemonMutator,
 		approvalReplay: security.NewReplayStore(security.MaxTokenLifetime),
+		integrations:   integrations.NewMCPHub(integrations.NewAdapterRegistry()),
 	}
+}
+
+// ServeHTTP implements http.Handler so tests (and callers) can drive the
+// server through httptest.NewRecorder without needing the unexported handler.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.http.Handler.ServeHTTP(w, r)
 }
 
 func (s *Server) Start(ctx context.Context) error {
@@ -84,6 +126,8 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/approvals", s.handlePage)
 	mux.HandleFunc("/report", s.handlePage)
 	mux.HandleFunc("/settings", s.handlePage)
+	mux.HandleFunc("/mesh", s.handlePage)
+	mux.HandleFunc("/assets/", s.handleAsset)
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/discovery", s.handleDiscovery)
 	mux.HandleFunc("/api/taskos", s.handleTaskOS)
@@ -91,6 +135,9 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/approvals", s.handleApprovals)
 	mux.HandleFunc("/api/report", s.handleReport)
 	mux.HandleFunc("/api/settings/kill-switch", s.handleKillSwitch)
+	mux.HandleFunc("/api/integrations", s.handleIntegrations)
+	mux.HandleFunc("/api/integrations/capabilities", s.handleIntegrationCapabilities)
+	mux.HandleFunc("/api/integrations/refresh", s.handleIntegrationRefresh)
 	mux.HandleFunc("/.well-known/agy-capabilities", s.handleCapabilities)
 
 	s.http = &http.Server{Handler: s.authMiddleware(mux), ReadHeaderTimeout: 5 * time.Second}
@@ -117,7 +164,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			http.Error(w, "host not allowed", http.StatusForbidden)
 			return
 		}
-		if r.URL.Path == "/" || r.URL.Path == "/chat" || r.URL.Path == "/integrations" || r.URL.Path == "/approvals" || r.URL.Path == "/report" || r.URL.Path == "/settings" {
+		if publicPages[r.URL.Path] || strings.HasPrefix(r.URL.Path, publicAssetPrefix) {
 			http.SetCookie(w, &http.Cookie{
 				Name: "agy-host", Value: s.token, Path: "/", HttpOnly: true,
 				SameSite: http.SameSiteStrictMode,
@@ -273,31 +320,67 @@ func sameExactLoopbackHostPort(a, b string) bool {
 	return aPort == bPort && strings.EqualFold(aHost, bHost)
 }
 
+// handleRoot serves the home page.
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(page("AGY Host", `<h1>AGY Host Assistant</h1><p>Local-first host companion.</p><p><a href="/chat">Chat</a> · <a href="/integrations">Integrations</a> · <a href="/approvals">Approvals</a> · <a href="/report">Report</a> · <a href="/settings">Settings</a></p>`)))
+	s.renderPage(w, "/")
 }
 
+// handlePage serves any of the embedded static HTML pages.
 func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := pageTemplates[r.URL.Path]; !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.renderPage(w, r.URL.Path)
+}
+
+// renderPage writes an embedded HTML page with the correct content type.
+func (s *Server) renderPage(w http.ResponseWriter, path string) {
+	name, ok := pageTemplates[path]
+	if !ok {
+		http.NotFound(w, nil)
+		return
+	}
+	body, err := webAssets.ReadFile(name)
+	if err != nil {
+		http.Error(w, "page unavailable", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	switch r.URL.Path {
-	case "/chat":
-		_, _ = w.Write([]byte(page("Chat", `<h1>Chat</h1><div id="out"></div><input id="q" size="60"><button onclick="send()">Send</button><script>async function send(){const q=document.getElementById('q').value;const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:q})});const t=await r.text();document.getElementById('out').innerText+=t+'\n';}</script>`)))
-	case "/integrations":
-		_, _ = w.Write([]byte(page("Integrations", `<h1>Integrations</h1><pre id="s"></pre><script>fetch('/api/discovery').then(r=>r.json()).then(d=>document.getElementById('s').textContent=JSON.stringify(d,null,2));fetch('/api/taskos').then(r=>r.json()).then(d=>document.getElementById('s').textContent+='\n'+JSON.stringify(d,null,2));</script>`)))
-	case "/approvals":
-		_, _ = w.Write([]byte(page("Approvals", `<h1>Approvals</h1><pre id="a"></pre><script>fetch('/api/approvals').then(r=>r.json()).then(d=>document.getElementById('a').textContent=JSON.stringify(d,null,2));</script>`)))
-	case "/report":
-		_, _ = w.Write([]byte(page("Daily Report", `<h1>Daily Report</h1><pre id="r"></pre><script>fetch('/api/report').then(r=>r.text()).then(t=>document.getElementById('r').textContent=t);</script>`)))
-	case "/settings":
-		_, _ = w.Write([]byte(page("Settings", `<h1>Settings</h1><p>Kill Switch</p><p>Changes require signed approval evidence from the approval broker. Boolean-only approval is rejected.</p><pre id="ks">disabled</pre>`)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
+	_, _ = w.Write(body)
+}
+
+// handleAsset serves the embedded CSS/JS assets. Only files under assets/ are
+// reachable and only with an exact content type.
+func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	if !strings.HasPrefix(name, "assets/") || strings.Contains(name, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	body, err := webAssets.ReadFile(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	switch {
+	case strings.HasSuffix(name, ".css"):
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	case strings.HasSuffix(name, ".js"):
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	default:
 		http.NotFound(w, r)
+		return
 	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(body)
 }
 
 func (s *Server) killSwitchActive() bool {
@@ -760,23 +843,57 @@ func hasDuplicateJSONKey(dec *json.Decoder) (bool, error) {
 }
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, integrations.WellKnownCapabilities())
+}
+
+// handleIntegrations lists the registered local adapters.
+func (s *Server) handleIntegrations(w http.ResponseWriter, r *http.Request) {
+	if s.integrations == nil {
+		writeJSON(w, map[string]any{"adapters": []string{}})
+		return
+	}
+	writeJSON(w, map[string]any{"adapters": s.integrations.Registry().ListAdapters()})
+}
+
+// handleIntegrationCapabilities returns cached capabilities for local adapters.
+func (s *Server) handleIntegrationCapabilities(w http.ResponseWriter, r *http.Request) {
+	if s.integrations == nil {
+		http.Error(w, "integrations unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	writeJSON(w, map[string]any{
-		"name": "agy-host", "version": "0.1.0", "posture": "local-first-read-only",
-		"capabilities": []map[string]string{
-			{"name": "doctor", "tier": "0"},
-			{"name": "discovery.list", "tier": "0"},
-			{"name": "taskos.snapshot", "tier": "0"},
-			{"name": "host.status", "tier": "0"},
-			{"name": "kill-switch", "tier": "1"},
-		},
+		"capabilities": s.integrations.ListAllCapabilities(),
+		"updated":      s.integrations.LastUpdate(),
+	})
+}
+
+// handleIntegrationRefresh re-probes every local adapter. It is a Tier 1
+// operation because it performs outbound (loopback-only) network activity.
+func (s *Server) handleIntegrationRefresh(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.sameOriginRequest(r) {
+		http.Error(w, "cross-site mutation rejected", http.StatusForbidden)
+		return
+	}
+	if s.integrations == nil {
+		http.Error(w, "integrations unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if err := s.integrations.RefreshCapabilities(r.Context()); err != nil {
+		http.Error(w, "refresh failed", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"status":  "refreshed",
+		"updated": s.integrations.LastUpdate(),
 	})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func page(title, body string) string {
-	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + title + `</title><style>body{font:14px system-ui;background:#0b1020;color:#e8eefc;margin:2rem;max-width:900px}input,button{font:inherit;padding:.4rem}h1{color:#9ecbff}</style></head><body>` + body + `</body></html>`
 }

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chat · AGY Host</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body data-page="chat">
+<header><h1>Chat</h1><nav aria-label="Primary"><a href="/chat">Chat</a> <a href="/integrations">Integrations</a> <a href="/approvals">Approvals</a> <a href="/report">Report</a> <a href="/settings">Settings</a> <a href="/mesh">Mesh</a></nav></header>
+<main id="chat-page" aria-labelledby="chat-heading">
+<h2 id="chat-heading">Local assistant</h2>
+<form id="chat-form" aria-label="Chat message">
+<label for="model-picker">Model</label><select id="model-picker" name="model"><option value="default">Default local model</option></select>
+<label for="chat-input">Message</label><textarea id="chat-input" name="message" rows="4" required></textarea>
+<button id="chat-send" type="submit">Send</button>
+</form>
+<section aria-labelledby="chat-output-heading"><h2 id="chat-output-heading">Conversation</h2><output id="chat-output" aria-live="polite" aria-label="Chat response"></output></section>
+</main>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>

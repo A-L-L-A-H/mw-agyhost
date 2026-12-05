@@ -30,8 +30,10 @@ type Server struct {
 	dataDir   string
 	cfg       config.Config
 
-	killMu     sync.RWMutex
-	killSwitch bool
+	killMu           sync.RWMutex
+	killSwitch       bool
+	persistKillState func(bool) error
+	loadKillState    func() (bool, bool)
 
 	startMu  sync.Mutex
 	started  bool
@@ -71,11 +73,13 @@ func NewServer(cfg config.Config, dataDir string) *Server {
 		cfg:        cfg,
 		killSwitch: cfg.Safety.KillSwitch,
 	}
+	s.loadKillState = s.loadKillSwitch
+	s.persistKillState = s.persistKillSwitchState
 
-	if active, ok := s.loadKillSwitch(); ok {
+	if active, ok := s.loadKillState(); ok {
 		s.killSwitch = active
 		s.cfg.Safety.KillSwitch = active
-	} else if err := s.persistKillSwitch(); err != nil {
+	} else if err := s.persistKillState(s.cfg.Safety.KillSwitch); err != nil {
 		// Persistence errors are returned by SetKillSwitch and are also visible
 		// through lifecycle Stop. Keep startup usable with in-memory state.
 		s.auditAction("kill-switch.persist", "daemon", map[string]any{"success": false})
@@ -93,16 +97,6 @@ func (s *Server) Start(ctx context.Context) error {
 
 	s.approvals.KillSwitch(s.KillSwitch())
 	s.radar.Start(ctx, s.cfg.Discovery)
-
-	if s.cfg.Reporting.Enabled {
-		_, err := s.scheduler.AddAt(ctx, s.cfg.Reporting.LocalTime, func(jobCtx context.Context) error {
-			_, _, err := s.GenerateReport(jobCtx)
-			return err
-		})
-		if err != nil {
-			return err
-		}
-	}
 
 	s.started = true
 	s.auditAction("daemon.start", "daemon", map[string]any{
@@ -124,7 +118,7 @@ func (s *Server) Stop() error {
 			}
 			s.radar.Stop()
 		}
-		if err := s.persistKillSwitch(); err != nil && s.stopErr == nil {
+		if err := s.persistKillState(s.KillSwitch()); err != nil && s.stopErr == nil {
 			s.stopErr = err
 		}
 		s.auditAction("daemon.stop", "daemon", nil)
@@ -154,16 +148,35 @@ func (s *Server) IsKillSwitchActive() bool { return s.KillSwitch() }
 
 func (s *Server) SetKillSwitch(active bool) error {
 	s.killMu.Lock()
-	s.killSwitch = active
-	s.cfg.Safety.KillSwitch = active
-	s.killMu.Unlock()
+	defer s.killMu.Unlock()
 
-	if s.approvals != nil {
-		s.approvals.KillSwitch(active)
+	persist := s.persistKillState
+	if persist == nil {
+		persist = s.persistKillSwitchState
 	}
-	if err := s.persistKillSwitch(); err != nil {
+	if err := persist(active); err != nil {
 		s.auditAction("kill-switch.set", "daemon", map[string]any{"active": active, "persisted": false})
 		return err
+	}
+
+	load := s.loadKillState
+	if load == nil {
+		load = s.loadKillSwitch
+	}
+	reloaded, ok := load()
+	if !ok {
+		s.auditAction("kill-switch.set", "daemon", map[string]any{"active": active, "persisted": false, "reload_failed": true})
+		return errors.New("kill switch persistence reload failed")
+	}
+	if reloaded != active {
+		s.auditAction("kill-switch.set", "daemon", map[string]any{"active": active, "persisted": false, "reload_mismatch": true})
+		return errors.New("kill switch persistence reload mismatch")
+	}
+
+	s.killSwitch = active
+	s.cfg.Safety.KillSwitch = active
+	if s.approvals != nil {
+		s.approvals.KillSwitch(active)
 	}
 	s.auditAction("kill-switch.set", "daemon", map[string]any{"active": active, "persisted": true})
 	return nil
@@ -201,11 +214,15 @@ func (s *Server) loadKillSwitch() (bool, bool) {
 	return false, false
 }
 
+// persistKillSwitch is used by tests; marked unused in production builds.
 func (s *Server) persistKillSwitch() error {
 	s.killMu.RLock()
 	active := s.killSwitch
 	s.killMu.RUnlock()
+	return s.persistKillSwitchState(active)
+}
 
+func (s *Server) persistKillSwitchState(active bool) error {
 	dir := filepath.Join(s.dataDir, "state")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -366,4 +383,16 @@ func (s *Server) Serve(listener net.Listener) error {
 		}
 		_ = conn.Close()
 	}
+}
+
+// sendToast sends a local toast notification (best-effort, non-blocking).
+func (s *Server) sendToast(ctx context.Context, title, message string) error {
+	// This is a placeholder for Windows toast notifications.
+	// In production, this would use Windows 10+ toast notification APIs.
+	// For now, we just log it via audit.
+	s.auditAction("toast.send", "daemon", map[string]any{
+		"title":   title,
+		"message": message,
+	})
+	return nil
 }

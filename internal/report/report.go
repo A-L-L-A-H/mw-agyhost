@@ -1,6 +1,7 @@
 package report
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"os"
@@ -18,6 +19,9 @@ import (
 // AuditHook is called once after a report and its HTML copy are written.
 type AuditHook func(action, actor string, meta map[string]any) error
 
+// ToastHook is called to send a toast notification after report generation.
+type ToastHook func(ctx context.Context, title, message string) error
+
 type Input struct {
 	DataDir    string
 	Discovery  discovery.DiscoveryState
@@ -34,6 +38,7 @@ type Input struct {
 	Approvals   []string
 	AIUsage     []string
 	Audit       AuditHook
+	Toast       ToastHook
 }
 
 func Generate(in Input) (string, string, error) {
@@ -194,6 +199,10 @@ func GenerateAt(in Input, now time.Time) (string, string, error) {
 	}
 	if in.Audit != nil {
 		_ = in.Audit("report.generate", "host", map[string]any{"md": path, "html": htmlPath, "date": date})
+	}
+	// Send toast notification (non-blocking)
+	if in.Toast != nil {
+		_ = in.Toast(context.Background(), "Daily Report Generated", fmt.Sprintf("Report saved to %s and %s", path, htmlPath))
 	}
 	return path, htmlPath, nil
 }

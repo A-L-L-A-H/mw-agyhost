@@ -2,12 +2,162 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/A-L-L-A-H/mw-agyhost/internal/config"
 )
+
+func TestKillSwitchPersistenceFailureLeavesStateUnchanged(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := config.Default()
+	s := NewServer(cfg, tmpDir)
+
+	req, err := s.RequestApproval("update.apply")
+	if err != nil {
+		t.Fatalf("RequestApproval failed: %v", err)
+	}
+	if req.Status != "pending" {
+		t.Fatalf("expected pending approval, got %q", req.Status)
+	}
+
+	persistErr := errors.New("persist denied")
+	s.persistKillState = func(bool) error { return persistErr }
+	loadCalled := false
+	s.loadKillState = func() (bool, bool) {
+		loadCalled = true
+		t.Fatal("load must not run after persistence failure")
+		return false, false
+	}
+
+	if err := s.SetKillSwitch(true); !errors.Is(err, persistErr) {
+		t.Fatalf("SetKillSwitch error = %v, want %v", err, persistErr)
+	}
+	if loadCalled {
+		t.Fatal("load called after failed persistence")
+	}
+	if s.KillSwitch() {
+		t.Fatal("kill switch changed despite persistence failure")
+	}
+	if s.cfg.Safety.KillSwitch {
+		t.Fatal("config kill switch changed despite persistence failure")
+	}
+	if s.approvals.IsKillSwitchActive() {
+		t.Fatal("approval manager changed despite persistence failure")
+	}
+	for _, item := range s.approvals.List() {
+		if item.ID == req.ID && item.Status == "pending" {
+			return
+		}
+	}
+	t.Fatalf("pending approval %s was mutated", req.ID)
+}
+
+func TestKillSwitchReloadFailureLeavesStateUnchanged(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := config.Default()
+	s := NewServer(cfg, tmpDir)
+
+	req, err := s.RequestApproval("update.apply")
+	if err != nil {
+		t.Fatalf("RequestApproval failed: %v", err)
+	}
+	s.persistKillState = func(active bool) error { return s.persistKillSwitchState(active) }
+	s.loadKillState = func() (bool, bool) { return false, false }
+
+	if err := s.SetKillSwitch(true); err == nil {
+		t.Fatal("SetKillSwitch must fail when persisted state cannot be reloaded")
+	}
+	if s.KillSwitch() {
+		t.Fatal("kill switch changed after reload failure")
+	}
+	if s.cfg.Safety.KillSwitch {
+		t.Fatal("config kill switch changed after reload failure")
+	}
+	if s.approvals.IsKillSwitchActive() {
+		t.Fatal("approval manager changed after reload failure")
+	}
+	for _, item := range s.approvals.List() {
+		if item.ID == req.ID && item.Status == "pending" {
+			return
+		}
+	}
+	t.Fatalf("pending approval %s was mutated after reload failure", req.ID)
+}
+
+func TestKillSwitchReloadMismatchLeavesStateUnchanged(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := config.Default()
+	s := NewServer(cfg, tmpDir)
+
+	req, err := s.RequestApproval("update.apply")
+	if err != nil {
+		t.Fatalf("RequestApproval failed: %v", err)
+	}
+	s.persistKillState = func(active bool) error { return s.persistKillSwitchState(active) }
+	s.loadKillState = func() (bool, bool) { return false, true }
+
+	if err := s.SetKillSwitch(true); err == nil {
+		t.Fatal("SetKillSwitch must fail on persisted-state mismatch")
+	}
+	if s.KillSwitch() {
+		t.Fatal("kill switch changed after reload mismatch")
+	}
+	if s.cfg.Safety.KillSwitch {
+		t.Fatal("config kill switch changed after reload mismatch")
+	}
+	if s.approvals.IsKillSwitchActive() {
+		t.Fatal("approval manager changed after reload mismatch")
+	}
+	for _, item := range s.approvals.List() {
+		if item.ID == req.ID && item.Status == "pending" {
+			return
+		}
+	}
+	t.Fatalf("pending approval %s was mutated after reload mismatch", req.ID)
+}
+func TestKillSwitchSetReloadsPersistedState(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := config.Default()
+	s := NewServer(cfg, tmpDir)
+	persistCalls := 0
+	s.persistKillState = func(active bool) error {
+		persistCalls++
+		return s.persistKillSwitchState(active)
+	}
+	s.loadKillState = func() (bool, bool) { return true, true }
+
+	if err := s.SetKillSwitch(true); err != nil {
+		t.Fatalf("SetKillSwitch failed: %v", err)
+	}
+	if persistCalls != 1 {
+		t.Fatalf("persist calls = %d, want 1", persistCalls)
+	}
+	if !s.KillSwitch() {
+		t.Fatal("kill switch must follow persisted state")
+	}
+	if !s.cfg.Safety.KillSwitch {
+		t.Fatal("config must follow persisted state")
+	}
+	if !s.approvals.IsKillSwitchActive() {
+		t.Fatal("approvals must follow persisted state")
+	}
+	data, err := os.ReadFile(filepath.Join(tmpDir, "state", killSwitchFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted struct {
+		Active bool `json:"active"`
+	}
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if !persisted.Active {
+		t.Fatal("persisted state should be active")
+	}
+}
 
 func TestKillSwitchWritePersists(t *testing.T) {
 	tmpDir := t.TempDir()

@@ -3,7 +3,9 @@ package security
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -155,4 +157,131 @@ func FuzzCapabilityTokenVerify(f *testing.F) {
 			_ = VerifyWithPinnedKey(&tok, pub)
 		}
 	})
+}
+
+func TestCapabilityTokenZeroCoverageFunctions(t *testing.T) {
+	pub, priv, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify (0% coverage) uses the EMBEDDED pins, so a freshly generated
+	// keypair is (correctly) rejected as "not pinned". Assert that rejection
+	// path, then exercise the accepted path by temporarily pinning the
+	// generated public key via the package-level pin set.
+	tok, err := Issue("doctor", time.Hour, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(tok); err == nil {
+		t.Fatal("Verify should reject a token whose key is not embedded-pinned")
+	} else if !strings.Contains(err.Error(), "not pinned") {
+		t.Fatalf("Verify should fail with a not-pinned error, got %v", err)
+	}
+	origPinned := PinnedEd25519PublicKey
+	origApproved := ApprovedEd25519PublicKeys
+	PinnedEd25519PublicKey = pub
+	ApprovedEd25519PublicKeys = []ed25519.PublicKey{pub}
+	t.Cleanup(func() {
+		PinnedEd25519PublicKey = origPinned
+		ApprovedEd25519PublicKeys = origApproved
+	})
+	if err := Verify(tok); err != nil {
+		t.Fatalf("Verify failed for embedded-pinned token: %v", err)
+	}
+
+	// VerifyWithPinnedKeyAndReplay (0%)
+	store := NewReplayStore()
+	if err := VerifyWithPinnedKeyAndReplay(tok, pub, store); err != nil {
+		t.Fatalf("VerifyWithPinnedKeyAndReplay failed: %v", err)
+	}
+	// Replay should fail
+	if err := VerifyWithPinnedKeyAndReplay(tok, pub, store); err == nil {
+		t.Fatal("replay should be rejected")
+	}
+
+	// VerifyWithPinnedKeyAndReplayStore (0%)
+	store2 := NewReplayStore()
+	if err := VerifyWithPinnedKeyAndReplayStore(tok, pub, store2); err != nil {
+		t.Fatalf("VerifyWithPinnedKeyAndReplayStore failed: %v", err)
+	}
+	if err := VerifyWithPinnedKeyAndReplayStore(tok, pub, store2); err == nil {
+		t.Fatal("replay should be rejected")
+	}
+
+	// VerifyWithReplayStore (0%)
+	store3 := NewReplayStore()
+	if err := VerifyWithReplayStore(tok, store3); err != nil {
+		t.Fatalf("VerifyWithReplayStore failed: %v", err)
+	}
+	if err := VerifyWithReplayStore(tok, store3); err == nil {
+		t.Fatal("replay should be rejected")
+	}
+
+	// VerifyWithReplay (0%) - with no args
+	store4 := NewReplayStore()
+	if err := VerifyWithReplay(tok, store4); err != nil {
+		t.Fatalf("VerifyWithReplay failed: %v", err)
+	}
+	if err := VerifyWithReplay(tok, store4); err == nil {
+		t.Fatal("replay should be rejected")
+	}
+
+	// GetPinnedPublicKeys (0%) / GetApprovedPublicKeys (0%)
+	pins := GetPinnedPublicKeys()
+	if len(pins) == 0 {
+		t.Fatal("GetPinnedPublicKeys should return non-empty")
+	}
+	approved := GetApprovedPublicKeys()
+	if len(approved) == 0 {
+		t.Fatal("GetApprovedPublicKeys should return non-empty")
+	}
+	if len(pins) != len(approved) {
+		t.Fatal("Pinned and Approved key lists should have same length")
+	}
+
+	// normalizePinnedKey (23.1%) - test with different key formats
+	normalized, err := normalizePinnedKey(pub)
+	if err != nil {
+		t.Fatalf("normalizePinnedKey with PublicKey failed: %v", err)
+	}
+	if len(normalized) != ed25519.PublicKeySize {
+		t.Fatalf("normalized key wrong size: %d", len(normalized))
+	}
+	normalized, err = normalizePinnedKey([]byte(pub))
+	if err != nil {
+		t.Fatalf("normalizePinnedKey with []byte failed: %v", err)
+	}
+	if len(normalized) != ed25519.PublicKeySize {
+		t.Fatalf("normalized key wrong size: %d", len(normalized))
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(pub)
+	normalized, err = normalizePinnedKey(encoded)
+	if err != nil {
+		t.Fatalf("normalizePinnedKey with base64 string failed: %v", err)
+	}
+	if len(normalized) != ed25519.PublicKeySize {
+		t.Fatalf("normalized key wrong size: %d", len(normalized))
+	}
+	hexEncoded := hex.EncodeToString(pub) // 64 chars = 32 bytes hex
+	normalized, err = normalizePinnedKey(hexEncoded)
+	if err != nil {
+		t.Fatalf("normalizePinnedKey with hex string failed: %v", err)
+	}
+	if len(normalized) != ed25519.PublicKeySize {
+		t.Fatalf("normalized key wrong size: %d", len(normalized))
+	}
+	normalized, err = normalizePinnedKey(&pub)
+	if err != nil {
+		t.Fatalf("normalizePinnedKey with *PublicKey failed: %v", err)
+	}
+	if len(normalized) != ed25519.PublicKeySize {
+		t.Fatalf("normalized key wrong size: %d", len(normalized))
+	}
+
+	// verifyBasic (56.2%) - test via VerifyWithPinnedKey with bad key
+	badPub, _, _ := GenerateKeyPair()
+	if err := VerifyWithPinnedKey(tok, badPub); err == nil {
+		t.Fatal("VerifyWithPinnedKey should reject token with wrong pinned key")
+	}
 }

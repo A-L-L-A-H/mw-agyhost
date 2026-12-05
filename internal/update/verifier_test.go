@@ -274,3 +274,85 @@ func sha256Bytes(b []byte) []byte {
 	h := sha256.Sum256(b)
 	return h[:]
 }
+
+func TestVerifyAlias(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	artifact := filepath.Join(dir, "app.exe")
+	if err := os.WriteFile(artifact, []byte("hello-update"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(artifact)
+	digest := sha256Str("hello-update")
+	m := Manifest{
+		Version:   "1.2.3",
+		Artifact:  artifact,
+		SHA256:    digest,
+		Size:      info.Size(),
+		PublicKey: base64.RawURLEncoding.EncodeToString(pub),
+	}
+	msg, _ := json.Marshal(signableManifest{
+		Version:   m.Version,
+		Artifact:  m.Artifact,
+		SHA256:    m.SHA256,
+		Size:      m.Size,
+		PublicKey: m.PublicKey,
+	})
+	sig := ed25519.Sign(priv, msg)
+	m.Signature = base64.RawURLEncoding.EncodeToString(sig)
+	// Verify (0% coverage) alias for VerifyManifest
+	if err := Verify(&m, artifact, pub); err != nil {
+		t.Fatalf("Verify alias failed: %v", err)
+	}
+	// Wrong artifact path
+	if err := Verify(&m, "wrong.exe", pub); err != ErrVerifyArtifactMismatch {
+		t.Fatalf("got %v, want ErrVerifyArtifactMismatch", err)
+	}
+}
+
+func TestDecodeVerifierPublicKey(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := base64.RawURLEncoding.EncodeToString(pub)
+	got, err := decodeVerifierPublicKey(valid)
+	if err != nil {
+		t.Fatalf("decodeVerifierPublicKey(valid) failed: %v", err)
+	}
+	if len(got) != ed25519.PublicKeySize {
+		t.Fatalf("expected %d bytes, got %d", ed25519.PublicKeySize, len(got))
+	}
+	if _, err := decodeVerifierPublicKey("not-a-key"); err == nil {
+		t.Fatal("expected error for invalid key")
+	}
+	if _, err := decodeVerifierPublicKey(""); err == nil {
+		t.Fatal("expected error for empty key")
+	}
+}
+
+func TestDecodeVerifierSignature(t *testing.T) {
+	valid := base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+	got, err := decodeVerifierSignature(valid)
+	if err != nil {
+		t.Fatalf("decodeVerifierSignature(valid) failed: %v", err)
+	}
+	if len(got) != ed25519.SignatureSize {
+		t.Fatalf("expected %d bytes, got %d", ed25519.SignatureSize, len(got))
+	}
+	if _, err := decodeVerifierSignature("not-a-sig"); err == nil {
+		t.Fatal("expected error for invalid signature")
+	}
+	// An empty string is a valid base64 encoding of zero bytes; the length
+	// check happens in verifyManifestSignature, not in the decoder.
+	empty, err := decodeVerifierSignature("")
+	if err != nil {
+		t.Fatalf("decodeVerifierSignature(empty) unexpected error: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("expected 0 bytes for empty signature, got %d", len(empty))
+	}
+}

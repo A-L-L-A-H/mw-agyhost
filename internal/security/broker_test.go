@@ -390,6 +390,82 @@ func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > 0 && (s[:len(substr)] == substr || contains(s[1:], substr)))
 }
 
+func TestBrokerZeroCoverageMethods(t *testing.T) {
+	pub, priv, err := GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	replayStore := NewReplayStore()
+	broker := NewBroker(BrokerConfig{
+		Mode:         BrokerModeStrict,
+		ReplayStore:  replayStore,
+		ApprovalKeys: []ed25519.PublicKey{pub},
+	})
+
+	req := &BrokerRequest{
+		Capability: "update.apply",
+		Nonce:      base64.RawURLEncoding.EncodeToString([]byte("valid-nonce-16-bytes-long")),
+		Timestamp:  time.Now().UTC(),
+	}
+
+	// Build signed evidence
+	evidence, err := IssueApprovalEvidence("test-plan-hash", req, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Evidence = evidence
+
+	// First request should succeed
+	resp := broker.VerifyRequest(req)
+	if !resp.Allowed {
+		t.Fatalf("broker should accept valid request: %s", resp.Error)
+	}
+
+	// RejectResponse (0% coverage)
+	rejectResp := broker.RejectResponse("test-nonce", "policy violation")
+	if rejectResp.Allowed {
+		t.Fatal("RejectResponse should not be allowed")
+	}
+	if rejectResp.Error != "policy violation" {
+		t.Fatalf("RejectResponse error mismatch: %q", rejectResp.Error)
+	}
+	if rejectResp.Nonce != "test-nonce" {
+		t.Fatalf("RejectResponse nonce mismatch: %q", rejectResp.Nonce)
+	}
+
+	// GetConfig / SetConfig (0% coverage)
+	cfg := broker.GetConfig()
+	if cfg.Mode != BrokerModeStrict {
+		t.Fatalf("GetConfig mode mismatch: %q", cfg.Mode)
+	}
+	newConfig := BrokerConfig{
+		Mode:            BrokerModeAudit,
+		RequireEvidence: false,
+	}
+	broker.SetConfig(newConfig)
+	// GetConfig / SetConfig (0% coverage). GetConfig returns the stored
+	// config as-is; SetConfig replaces it wholesale (it only re-resolves
+	// default verbs / pinned keys inside the Broker internals, not in the
+	// config value returned by GetConfig).
+	cfg2 := broker.GetConfig()
+	if cfg2.Mode != BrokerModeAudit {
+		t.Fatalf("SetConfig/GetConfig mode mismatch: expected audit, got %q", cfg2.Mode)
+	}
+	if cfg2.RequireEvidence {
+		t.Fatal("GetConfig RequireEvidence should be false")
+	}
+	if len(cfg2.ApprovalKeys) != 0 {
+		t.Fatalf("GetConfig should reflect empty ApprovalKeys (SetConfig replaced config), got %d", len(cfg2.ApprovalKeys))
+	}
+	if len(cfg2.AllowedVerbs) != 0 {
+		t.Fatalf("GetConfig should reflect empty AllowedVerbs (SetConfig replaced config), got %d", len(cfg2.AllowedVerbs))
+	}
+	if cfg2.MaxPayloadSize != 0 {
+		t.Fatalf("GetConfig MaxPayloadSize should be 0 (unset in newConfig), got %d", cfg2.MaxPayloadSize)
+	}
+}
+
 func FuzzBrokerVerify(f *testing.F) {
 	pub, priv, err := GenerateKeyPair()
 	if err != nil {
@@ -409,6 +485,10 @@ func FuzzBrokerVerify(f *testing.F) {
 		Nonce:      base64.RawURLEncoding.EncodeToString([]byte("valid-nonce-16-bytes-long")),
 		Timestamp:  time.Now().UTC(),
 	}
+	// Sign with priv so the seed corpus contains a genuinely ACCEPTED
+	// request (evidence public key == pinned pub), which is the most
+	// valuable fuzz seed; a nil private key would silently degrade this
+	// seed to the "missing evidence" rejection path.
 	evidence, _ := IssueApprovalEvidence("test-hash", validReq, priv)
 	validReq.Evidence = evidence
 	validJSON, _ := json.Marshal(validReq)

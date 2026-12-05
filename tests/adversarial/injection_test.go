@@ -1,5 +1,3 @@
-//go:build adversarial
-
 package adversarial_test
 
 import (

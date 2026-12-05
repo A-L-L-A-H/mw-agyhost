@@ -313,10 +313,7 @@ func evidencePresent(v any) bool {
 		rv = rv.Elem()
 	}
 	if rv.Kind() == reflect.Map {
-		if rv.Len() == 0 {
-			return false
-		}
-		return true
+		return rv.Len() != 0
 	}
 	if rv.Kind() == reflect.Array || rv.Kind() == reflect.Slice {
 		return rv.Len() != 0
@@ -344,6 +341,7 @@ func booleanEvidence(v any) (bool, bool) {
 		return *x, true
 	}
 	rv := reflect.ValueOf(v)
+	//nolint:govet // reflect.Ptr is a constant, inlining not applicable
 	if rv.IsValid() && rv.Kind() == reflect.Ptr {
 		if rv.IsNil() {
 			return false, false

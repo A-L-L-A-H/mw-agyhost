@@ -1,7 +1,7 @@
 #pragma explicittypes
 
 #ifndef SourceDir
-#define SourceDir "..\..\dist"
+#define SourceDir "..\\..\\dist"
 #endif
 
 [Setup]
@@ -21,7 +21,12 @@ CloseApplications=force
 CloseApplicationsFilter=agy-host.exe,agy-hostd.exe,agy-hostctl.exe,agy-host-elevated.exe
 RestartApplications=no
 UninstallDisplayIcon={app}\agy-host.exe
-OutputDir=..
+OutputDir=..\dist
+
+; SignTool configured via environment; if empty, unsigned installers are produced
+; Set SIGNTOOL_PATH to a command that accepts SHA-256 + RFC3161 timestamp
+; e.g., SIGNTOOL_PATH="signtool.exe sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /f cert.pfx /p %PASSWORD%"
+SignTool=$E(SIGNTOOL_PATH)
 
 [Tasks]
 Name: startup; Description: "Start AGY Host with Windows"; GroupDescription: "Startup"; Flags: checkedonce

@@ -206,10 +206,10 @@ func TestRollbackManagerRollbackWithValidApproval(t *testing.T) {
 
 	// Create approval evidence
 	approval := &security.ApprovalEvidence{
-		PlanHash:       "test-plan-hash",
-		ApprovedBy:     "operator",
-		ApprovedAt:     time.Now().UTC().Format(time.RFC3339Nano),
-		PublicKey:      base64.RawURLEncoding.EncodeToString(pub),
+		PlanHash:   "test-plan-hash",
+		ApprovedBy: "operator",
+		ApprovedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		PublicKey:  base64.RawURLEncoding.EncodeToString(pub),
 	}
 
 	// Sign the approval message (plan hash + rollback context)
@@ -263,10 +263,10 @@ func TestRollbackManagerRollbackRejectsInvalidApproval(t *testing.T) {
 
 	// Create approval with wrong key
 	approval := &security.ApprovalEvidence{
-		PlanHash:       "test-plan-hash",
-		ApprovedBy:     "operator",
-		ApprovedAt:     time.Now().UTC().Format(time.RFC3339Nano),
-		PublicKey:      base64.RawURLEncoding.EncodeToString(priv.Public().(ed25519.PublicKey)),
+		PlanHash:   "test-plan-hash",
+		ApprovedBy: "operator",
+		ApprovedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		PublicKey:  base64.RawURLEncoding.EncodeToString(priv.Public().(ed25519.PublicKey)),
 	}
 
 	msg := []byte(approval.PlanHash + "|rollback|" + artifactPath + "|1.0.0")

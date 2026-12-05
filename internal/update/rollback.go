@@ -66,20 +66,20 @@ func (s RollbackState) String() string {
 
 // RollbackConfig configures the rollback manager.
 type RollbackConfig struct {
-	BackupDir           string
-	MaxBackupCount      int
-	RequireApproval     bool
-	ApprovalKeys        []string // base64-encoded ed25519 public keys
-	AllowMutation       bool
-	ReplayStore         *security.ReplayStore
-	MaxRollbackAge      time.Duration
-	VerifyOnRestore     bool
+	BackupDir       string
+	MaxBackupCount  int
+	RequireApproval bool
+	ApprovalKeys    []string // base64-encoded ed25519 public keys
+	AllowMutation   bool
+	ReplayStore     *security.ReplayStore
+	MaxRollbackAge  time.Duration
+	VerifyOnRestore bool
 }
 
 // RollbackEvidence represents audit evidence for a rollback operation.
 type RollbackEvidence struct {
 	Timestamp      time.Time `json:"timestamp"`
-	Operation      string    `json:"operation"`      // "backup", "rollback", "restore"
+	Operation      string    `json:"operation"` // "backup", "rollback", "restore"
 	FromVersion    string    `json:"from_version,omitempty"`
 	ToVersion      string    `json:"to_version,omitempty"`
 	ArtifactPath   string    `json:"artifact_path"`

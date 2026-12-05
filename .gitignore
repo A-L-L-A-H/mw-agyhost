@@ -1,11 +1,10 @@
-# Binaries
-*.exe
-*.dll
-*.so
-*.dylib
-/dist/
+# Coverage artifacts
 /coverage.out
 /coverage.html
+/coverage
+/security_cover
+/cover.out
+*.coverprofile
 
 # Local state
 *.db
@@ -32,6 +31,11 @@ Thumbs.db
 Desktop.ini
 
 # TaskOS/local hygiene
+.plan/
+.brain/
 /.plan/.brain/
 /.plan/*/.leases.local.json
 /plan-taskos
+
+# Go fuzz artifacts
+/testdata/fuzz/

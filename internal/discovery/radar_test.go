@@ -1,11 +1,15 @@
 package discovery
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/A-L-L-A-H/mw-agyhost/internal/config"
 )
 
 func TestRadarLoadSave(t *testing.T) {
@@ -124,6 +128,44 @@ func TestServicesJSONIsObject(t *testing.T) {
 	if obj["magpie"].Port != 3425 || obj["taskos"].Port != 4550 {
 		t.Fatalf("unexpected services json %s", b)
 	}
+}
+
+func TestRadarStopIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	r := NewRadar(dir)
+	r.Stop()
+	r.Stop()
+	r.Stop()
+}
+
+func TestRadarStopAfterStartIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	r := NewRadar(dir)
+	r.Start(context.Background(), config.DiscoveryConfig{Enabled: true, Interval: "1h"})
+	r.Stop()
+	r.Stop()
+}
+
+func TestRadarScanOnceKeepsPreviousStateUntilReplacementReady(t *testing.T) {
+	dir := t.TempDir()
+	r := NewRadar(dir)
+	r.state = emptyDiscoveryState()
+	r.state.Services = Services{{Name: "sentinel", Port: 4242}}
+	r.state.Ports = []int{4242}
+
+	// A scan in progress must not publish an empty snapshot. While the scan
+	// runs, readers observe the previous complete state.
+	seen := make(chan DiscoveryState, 1)
+	go func() {
+		r.scanOnce()
+		seen <- r.GetState()
+	}()
+	time.Sleep(50 * time.Millisecond)
+	mid := r.GetState()
+	if len(mid.Services) == 0 && len(mid.Ports) == 0 {
+		t.Fatal("transient empty state published during scan")
+	}
+	<-seen
 }
 
 func TestRadarScanOnceDoesNotPanic(t *testing.T) {

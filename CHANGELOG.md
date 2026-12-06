@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.1.0](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.0.0...v1.1.0) (2026-12-06)
+
+
+### Features
+
+* **chat:** model catalogue and provider endpoint fallback ladder ([bdd7573](https://github.com/A-L-L-A-H/mw-agyhost/commit/bdd7573cb0dd309d3bdd6b47b90e3b8fe6db2cf8))
+* **discovery:** schema v1 discovery state and loopback identity handshakes ([1950828](https://github.com/A-L-L-A-H/mw-agyhost/commit/19508281c673c0d7809111c20e3ef27666174620))
+
+
+### Bug Fixes
+
+* **ci:** make commitlint PR-safe and ignore sbom artifacts ([819f6e8](https://github.com/A-L-L-A-H/mw-agyhost/commit/819f6e84387fef8c2b78f744441e5cc21329fe0a))
+* **ci:** release goreleaser re-gate on release-please outputs ([197a6e5](https://github.com/A-L-L-A-H/mw-agyhost/commit/197a6e5578620c7606f524a74d290d8523bbca87))
+* **ci:** remove invalid Add-Item from e2e PATH step ([26dc032](https://github.com/A-L-L-A-H/mw-agyhost/commit/26dc032beda5f45ec4fcd95e1be7afc0d8ea2910))
+* **release:** drop legacy title key from goreleaser config ([c6a2edf](https://github.com/A-L-L-A-H/mw-agyhost/commit/c6a2edf393d814b2df46cf6e54ac378cfb8900d8))
+* **release:** make backfill tag-safe and verifiable ([9bc184d](https://github.com/A-L-L-A-H/mw-agyhost/commit/9bc184d7fcf570a9b369f747c76c9ccd87624d09))
+* **release:** make GitHub attestation step advisory ([e434d91](https://github.com/A-L-L-A-H/mw-agyhost/commit/e434d913d449f69cf65a444e7e31b5317f935bb3))
+* **release:** use name instead of project_name for GoReleaser v2 compatibility ([728dce0](https://github.com/A-L-L-A-H/mw-agyhost/commit/728dce0f83c53fdcc480e0856013a28d66d7ab88))
+* **update:** prune backups by count instead of timestamp group ([676048d](https://github.com/A-L-L-A-H/mw-agyhost/commit/676048d324623ee94510f560b970e22556d51b95))
+
 ## 1.0.0 (2026-12-06)
 
 

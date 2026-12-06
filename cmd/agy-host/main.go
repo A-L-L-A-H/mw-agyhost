@@ -74,8 +74,8 @@ func daemonStatePresent(dataDir string) bool {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -117,6 +117,22 @@ func main() {
 
 	fmt.Println("agy-host", buildinfo.String(), "UI:", host.web.Addr())
 	app := tray.New(host.web.Addr(), host.radar)
+
+	trayActions := map[string]func(){
+		tray.ActionChat:         func() { app.OpenURL(host.web.Addr() + "/chat") },
+		tray.ActionIntegrations: func() { app.OpenURL(host.web.Addr() + "/integrations") },
+		tray.ActionApprovals:    func() { app.OpenURL(host.web.Addr() + "/approvals") },
+		tray.ActionReport:       func() { app.OpenURL(host.web.Addr() + "/report") },
+		tray.ActionSettings:     func() { app.OpenURL(host.web.Addr() + "/settings") },
+		tray.ActionDoctor:       func() { app.OpenURL(host.web.Addr() + "/settings") },
+		tray.ActionQuit:         cancel,
+	}
+	for _, action := range app.Menu().Actions() {
+		if fn := trayActions[action]; fn != nil {
+			app.SetAction(action, fn)
+		}
+	}
+
 	if err := app.Run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "tray:", err)
 		os.Exit(1)

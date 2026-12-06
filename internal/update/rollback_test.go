@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -426,15 +427,27 @@ func TestRollbackManagerPruneOldBackups(t *testing.T) {
 	}
 
 	backupCount := 0
+	metaCount := 0
 	for _, entry := range entries {
-		if !entry.IsDir() && filepath.Ext(entry.Name()) != ".meta.json" {
-			backupCount++
+		if entry.IsDir() {
+			continue
 		}
+		// filepath.Ext only reports the final extension, so the metadata
+		// sidecar "<backup>.meta.json" has ext ".json", not ".meta.json".
+		// Match the full suffix instead.
+		if strings.HasSuffix(entry.Name(), ".meta.json") {
+			metaCount++
+			continue
+		}
+		backupCount++
 	}
 
 	// We expect at most 2 backup files (plus metadata files)
 	if backupCount > 2 {
 		t.Fatalf("expected at most 2 backup files, found %d", backupCount)
+	}
+	if metaCount > 2 {
+		t.Fatalf("expected at most 2 metadata files, found %d", metaCount)
 	}
 }
 

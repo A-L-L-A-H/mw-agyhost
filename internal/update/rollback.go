@@ -550,6 +550,13 @@ func (m *RollbackManager) verifyApproval(approval *security.ApprovalEvidence) er
 }
 
 // pruneOldBackups removes backups exceeding MaxBackupCount or MaxRollbackAge.
+//
+// Backups are named "backup-<version>-<timestamp><ext>" and each one carries a
+// "<backup>.meta.json" sidecar. The previous implementation grouped files by
+// their full name, which made every timestamped backup its own group, so
+// MaxBackupCount never pruned anything and the backup directory grew without
+// bound. Pruning now counts actual backup artifacts (metadata sidecars are
+// removed together with the backup they describe) and keeps the newest ones.
 func (m *RollbackManager) pruneOldBackups() {
 	entries, err := os.ReadDir(m.config.BackupDir)
 	if err != nil {
@@ -557,13 +564,12 @@ func (m *RollbackManager) pruneOldBackups() {
 	}
 
 	type backupFile struct {
-		path      string
-		modTime   time.Time
-		isMeta    bool
-		backupRef string
+		path    string
+		modTime time.Time
 	}
 
 	var backups []backupFile
+	var metas []backupFile
 	cutoff := time.Now().UTC().Add(-m.config.MaxRollbackAge)
 
 	for _, entry := range entries {
@@ -579,55 +585,35 @@ func (m *RollbackManager) pruneOldBackups() {
 			os.Remove(path)
 			continue
 		}
-		isMeta := strings.HasSuffix(entry.Name(), ".meta.json")
-		backupRef := strings.TrimSuffix(entry.Name(), ".meta.json")
-		if isMeta {
-			backupRef = strings.TrimSuffix(backupRef, ".meta")
+		if strings.HasSuffix(entry.Name(), ".meta.json") {
+			metas = append(metas, backupFile{path: path, modTime: info.ModTime()})
+			continue
 		}
-		backups = append(backups, backupFile{
-			path:      path,
-			modTime:   info.ModTime(),
-			isMeta:    isMeta,
-			backupRef: backupRef,
-		})
+		backups = append(backups, backupFile{path: path, modTime: info.ModTime()})
 	}
 
-	// Group by backup reference
-	byRef := make(map[string][]backupFile)
-	for _, b := range backups {
-		byRef[b.backupRef] = append(byRef[b.backupRef], b)
-	}
-
-	// Sort refs by modification time (newest first)
-	type refInfo struct {
-		ref       string
-		latestMod time.Time
-	}
-	var refs []refInfo
-	for ref, files := range byRef {
-		latest := files[0].modTime
-		for _, f := range files {
-			if f.modTime.After(latest) {
-				latest = f.modTime
-			}
-		}
-		refs = append(refs, refInfo{ref: ref, latestMod: latest})
-	}
-
-	// Sort by newest first
-	for i := 0; i < len(refs)-1; i++ {
-		for j := i + 1; j < len(refs); j++ {
-			if refs[i].latestMod.Before(refs[j].latestMod) {
-				refs[i], refs[j] = refs[j], refs[i]
+	// Sort backups by modification time (newest first).
+	for i := 0; i < len(backups)-1; i++ {
+		for j := i + 1; j < len(backups); j++ {
+			if backups[i].modTime.Before(backups[j].modTime) {
+				backups[i], backups[j] = backups[j], backups[i]
 			}
 		}
 	}
 
-	// Keep only MaxBackupCount newest
-	for i := m.config.MaxBackupCount; i < len(refs); i++ {
-		files := byRef[refs[i].ref]
-		for _, f := range files {
-			os.Remove(f.path)
+	// Remove every backup beyond MaxBackupCount together with its metadata.
+	removed := make(map[string]bool)
+	for i := m.config.MaxBackupCount; i < len(backups); i++ {
+		os.Remove(backups[i].path)
+		removed[backups[i].path] = true
+		os.Remove(backups[i].path + ".meta.json")
+	}
+
+	// Drop orphaned metadata sidecars whose backup artifact is gone.
+	for _, meta := range metas {
+		base := strings.TrimSuffix(meta.path, ".meta.json")
+		if removed[base] {
+			os.Remove(meta.path)
 		}
 	}
 }

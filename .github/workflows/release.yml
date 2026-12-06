@@ -64,7 +64,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ needs.release-please.outputs.tag_name }}
+      # GitHub attestations require an org billing plan that this
+      # organization does not have, so the step is advisory. Provenance is
+      # still shipped: goreleaser signs checksums.txt with keyless cosign
+      # (checksums.txt.sigstore.json) and emits SPDX + CycloneDX SBOMs.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        continue-on-error: true
         with:
           subject-checksums: ./dist/checksums.txt
 
@@ -134,6 +139,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ env.RELEASE_TAG }}
+      # See the note on the attest step in the goreleaser job: GitHub
+      # attestations are unavailable on this organization plan, and the
+      # cosign keyless signature plus SBOMs already provide provenance.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        continue-on-error: true
         with:
           subject-checksums: ./dist/checksums.txt

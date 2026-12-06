@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.2](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.2.1...v1.2.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **security:** canonical kill-switch approval path, CSRF gate, durable replay, fail-closed audit ([a5994c8](https://github.com/A-L-L-A-H/mw-agyhost/commit/a5994c8ded37949267e692262877d66bf03cd4e1))
+* **security:** canonical kill-switch approval path, CSRF gate, durable replay, fail-closed audit ([63cd74d](https://github.com/A-L-L-A-H/mw-agyhost/commit/63cd74ddc9c23393bfc95d1eb4148a0f9cafa060))
+
 ## [1.2.1](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.2.0...v1.2.1) (2026-12-06)
 
 

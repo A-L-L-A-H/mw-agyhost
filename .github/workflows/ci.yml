@@ -229,7 +229,8 @@ jobs:
           CGO_ENABLED: '0'
         run: go build -p=1 -o "${{ runner.temp }}/bin/agy-hostctl.exe" ./cmd/agy-hostctl
       - name: Add agy-hostctl to PATH
-        run: Add-Item -Path "${{ runner.temp }}/bin" -ItemType Directory -Force | Out-Null; "${{ runner.temp }}/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+        run: |-
+          "${{ runner.temp }}/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Run e2e/doctor tests
         env:
           GOMAXPROCS: '1'

@@ -16,6 +16,18 @@ import (
 
 const replayStateVersion = 1
 
+// ErrReplay is the sentinel returned when a nonce has already been consumed.
+// It is deliberately distinct from a store I/O or corruption failure so that
+// callers can map a genuine replay to a client error (403) while mapping a
+// store failure to a fail-closed server error (5xx). Never treat an unknown
+// error as a replay: an unreadable store means the nonce history is unknown,
+// which must fail closed.
+var ErrReplay = errors.New("token nonce replay detected")
+
+// IsReplay reports whether err represents a genuine nonce replay rather than
+// a replay-store failure.
+func IsReplay(err error) bool { return errors.Is(err, ErrReplay) }
+
 type replayState struct {
 	Version int                  `json:"version"`
 	Seen    map[string]time.Time `json:"seen"`
@@ -353,7 +365,7 @@ func (s *ReplayStore) CheckAndMark(nonce string, expiresAtValues ...time.Time) e
 	}
 	s.pruneLocked(now)
 	if _, exists := s.seen[key]; exists {
-		return errors.New("token nonce replay detected")
+		return ErrReplay
 	}
 	s.seen[key] = expires
 	if s.path != "" {
@@ -373,11 +385,32 @@ func (s *ReplayStore) RecordIfFresh(nonce string, expiresAtValues ...time.Time) 
 	return s.CheckAndMark(nonce, expiresAtValues...)
 }
 
+// Err returns the sticky store failure, if any. A non-nil result means the
+// replay state could not be read, parsed, or persisted; the store then fails
+// closed and callers must not assume anything about nonce history.
+func (s *ReplayStore) Err() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
+// Remove deletes a nonce from the in-memory set and persists the change when
+// the store is durable, so a removal is never silently resurrected by a
+// restart.
 func (s *ReplayStore) Remove(nonce string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ensureInitialized()
 	if s.seen != nil {
 		delete(s.seen, nonce)
+	}
+	if s.path != "" && s.err == nil {
+		if err := s.persistLocked(); err != nil {
+			s.failLocked(err)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package adversarial_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -237,6 +238,26 @@ func TestWebHostSameOriginRequestRejectsCrossSite(t *testing.T) {
 	cookie := resp.Cookies()[0]
 	_ = resp.Body.Close()
 
+	// Obtain the CSRF token: every mutation endpoint requires it, and the
+	// CSRF gate runs before JSON decoding.
+	csrfReq, _ := http.NewRequest(http.MethodGet, base+"/api/csrf", nil)
+	csrfReq.Header.Set("Origin", base)
+	csrfReq.AddCookie(cookie)
+	csrfResp, err := client.Do(csrfReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var csrfBody struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	if err := json.NewDecoder(csrfResp.Body).Decode(&csrfBody); err != nil {
+		t.Fatal(err)
+	}
+	_ = csrfResp.Body.Close()
+	if csrfBody.CSRFToken == "" {
+		t.Fatal("expected csrf token")
+	}
+
 	testCases := []struct {
 		name   string
 		origin string
@@ -289,11 +310,32 @@ func TestWebHostStrictJSONDecodeRejectsMalformed(t *testing.T) {
 	cookie := resp.Cookies()[0]
 	_ = resp.Body.Close()
 
+	// Obtain the CSRF token: every mutation endpoint requires it, and the
+	// CSRF gate runs before JSON decoding.
+	csrfReq, _ := http.NewRequest(http.MethodGet, base+"/api/csrf", nil)
+	csrfReq.Header.Set("Origin", base)
+	csrfReq.AddCookie(cookie)
+	csrfResp, err := client.Do(csrfReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var csrfBody struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	if err := json.NewDecoder(csrfResp.Body).Decode(&csrfBody); err != nil {
+		t.Fatal(err)
+	}
+	_ = csrfResp.Body.Close()
+	if csrfBody.CSRFToken == "" {
+		t.Fatal("expected csrf token")
+	}
+
 	// 1. Nested duplicate JSON keys must be rejected (400)
 	nestedDuplicate := `{"active":true,"approval_evidence":{"approved":true,"approved":false,"plan_valid":true}}`
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/settings/kill-switch", strings.NewReader(nestedDuplicate))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", base)
+	req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
 	req.AddCookie(cookie)
 	resp, err = client.Do(req)
 	if err != nil {
@@ -309,6 +351,7 @@ func TestWebHostStrictJSONDecodeRejectsMalformed(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, base+"/api/settings/kill-switch", strings.NewReader(unknownField))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", base)
+	req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
 	req.AddCookie(cookie)
 	resp, err = client.Do(req)
 	if err != nil {
@@ -324,6 +367,7 @@ func TestWebHostStrictJSONDecodeRejectsMalformed(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, base+"/api/settings/kill-switch", strings.NewReader(`{"active":true,"approval_evidence":{"approved":true,"confirmed":true,"plan_valid":true,"signature_valid":true,"padding":"`+oversized+`"}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", base)
+	req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
 	req.AddCookie(cookie)
 	resp, err = client.Do(req)
 	if err != nil {
@@ -339,6 +383,7 @@ func TestWebHostStrictJSONDecodeRejectsMalformed(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, base+"/api/settings/kill-switch", strings.NewReader(multipleValues))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", base)
+	req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
 	req.AddCookie(cookie)
 	resp, err = client.Do(req)
 	if err != nil {
@@ -353,6 +398,7 @@ func TestWebHostStrictJSONDecodeRejectsMalformed(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, base+"/api/settings/kill-switch", strings.NewReader(`active=true`))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", base)
+	req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
 	req.AddCookie(cookie)
 	resp, err = client.Do(req)
 	if err != nil {
@@ -367,6 +413,7 @@ func TestWebHostStrictJSONDecodeRejectsMalformed(t *testing.T) {
 	req, _ = http.NewRequest(http.MethodPost, base+"/api/chat", strings.NewReader(`{"message":"hello","unknown_field":true}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", base)
+	req.Header.Set("X-CSRF-Token", csrfBody.CSRFToken)
 	req.AddCookie(cookie)
 	resp, err = client.Do(req)
 	if err != nil {

@@ -25,6 +25,8 @@
 *.db-shm
 audit.jsonl
 discovery.json
+replay.json
+internal/webhost/state/
 
 # Editors
 .vscode/

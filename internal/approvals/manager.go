@@ -53,6 +53,10 @@ type Request struct {
 	Evidence    *policy.Approval
 	Approval    *policy.Approval
 	EvidenceMap map[string]any
+
+	// KillSwitch is the typed, canonical kill-switch plan for this request.
+	// Only RequestKillSwitch sets it; it is immutable once the request exists.
+	KillSwitch *KillSwitchPlan
 }
 
 type Manager struct {
@@ -102,6 +106,33 @@ func (m *Manager) ensureSigningKeyLocked() {
 		m.publicKey = publicKey
 		m.privateKey = privateKey
 	}
+}
+
+type KillSwitchPlan struct {
+	Action    string    `json:"action"`
+	Active    bool      `json:"active"`
+	RequestID string    `json:"request_id"`
+	Nonce     string    `json:"nonce"`
+	IssuedAt  time.Time `json:"issued_at"`
+	Expires   time.Time `json:"expires"`
+}
+
+// PlanHash computes a canonical SHA-256 hash over the plan's essential fields.
+// This hash is what the Manager's approval signature covers.
+func (k KillSwitchPlan) PlanHash() (string, error) {
+	payload, err := json.Marshal(struct {
+		Action    string    `json:"action"`
+		Active    bool      `json:"active"`
+		RequestID string    `json:"request_id"`
+		Nonce     string    `json:"nonce"`
+		IssuedAt  time.Time `json:"issued_at"`
+		Expires   time.Time `json:"expires"`
+	}{k.Action, k.Active, k.RequestID, k.Nonce, k.IssuedAt, k.Expires})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func randomText(size int) (string, error) {
@@ -254,6 +285,70 @@ func (m *Manager) Request(action string, nonceValues ...string) (*Request, error
 		PlanExpires:  expires,
 	}
 	m.issued[nonce] = struct{}{}
+	m.requests[id] = req
+	return req, nil
+}
+
+func (m *Manager) RequestKillSwitch(active bool) (*Request, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ensureInitializedLocked()
+
+	now := time.Now().UTC()
+	nonceVal, err := randomText(32)
+	if err != nil {
+		return nil, fmt.Errorf("generate kill-switch nonce: %w", err)
+	}
+	if len(nonceVal) < 16 || len(nonceVal) > 64 {
+		return nil, errors.New("approval nonce length invalid")
+	}
+	if strings.IndexFunc(nonceVal, func(r rune) bool { return r < 0x21 || r > 0x7e }) >= 0 {
+		return nil, errors.New("approval nonce contains invalid characters")
+	}
+
+	id := "kill-switch-" + nonceVal[:16]
+	expires := now.Add(approvalLifetime)
+
+	plan := &KillSwitchPlan{
+		Action:    "kill-switch",
+		Active:    active,
+		RequestID: id,
+		Nonce:     nonceVal,
+		IssuedAt:  now,
+		Expires:   expires,
+	}
+	planHash, err := plan.PlanHash()
+	if err != nil {
+		return nil, err
+	}
+
+	signedPlan := map[string]any{
+		"plan_hash":  planHash,
+		"action":     "kill-switch",
+		"active":     active,
+		"request_id": id,
+		"nonce":      nonceVal,
+		"issued_at":  now,
+		"expires_at": expires,
+	}
+
+	req := &Request{
+		ID:           id,
+		Action:       "kill-switch",
+		Tier:         policy.Tier2ExplicitConfirm,
+		Created:      now,
+		Expires:      expires,
+		Status:       "pending",
+		Nonce:        nonceVal,
+		Identity:     id,
+		PlanHash:     planHash,
+		SignedPlan:   signedPlan,
+		ExpiresAt:    expires,
+		PlanIssuedAt: now,
+		PlanExpires:  expires,
+		KillSwitch:   plan,
+	}
+	m.issued[nonceVal] = struct{}{}
 	m.requests[id] = req
 	return req, nil
 }
@@ -427,6 +522,81 @@ func (m *Manager) approve(id, typedConfirm string, admin bool, nonceValues ...st
 func (m *Manager) Approve(id, typedConfirm string, admin bool, nonceValues ...string) error {
 	_, err := m.approve(id, typedConfirm, admin, nonceValues...)
 	return err
+}
+
+// ApproveKillSwitch is the only approval path for the kill-switch action. It
+// validates, under the Manager lock, that the pending request is an unexpired
+// kill-switch plan whose canonical hash, nonce, and requested state all match
+// the value supplied by the caller, then requires the literal typed
+// confirmation. The manager (never the caller) owns the resulting evidence.
+func (m *Manager) ApproveKillSwitch(requestID, nonce string, active bool, confirm string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ensureInitializedLocked()
+	return m.approveKillSwitchLocked(requestID, nonce, active, confirm, time.Now().UTC())
+}
+
+func (m *Manager) approveKillSwitchLocked(requestID, nonce string, active bool, confirm string, now time.Time) error {
+	req, ok := m.requests[requestID]
+	if !ok {
+		return errors.New("unknown request")
+	}
+	if req.Action != "kill-switch" || req.KillSwitch == nil {
+		return errors.New("request is not a kill-switch plan")
+	}
+	if req.Status == "expired" {
+		return errors.New("request expired")
+	}
+	if req.Status != "pending" {
+		return errors.New("request already resolved")
+	}
+	if m.isConsumedLocked(req) {
+		return errors.New("approval replay")
+	}
+	if now.After(req.Expires) {
+		m.expireLocked(req, now)
+		return errors.New("request expired")
+	}
+	if nonce == "" || nonce != req.Nonce || nonce != req.KillSwitch.Nonce {
+		return errors.New("approval nonce mismatch")
+	}
+	if active != req.KillSwitch.Active {
+		return errors.New("requested kill-switch state does not match the pending plan")
+	}
+	planHash, err := req.KillSwitch.PlanHash()
+	if err != nil {
+		return err
+	}
+	if planHash != req.PlanHash {
+		return errors.New("kill-switch plan hash mismatch")
+	}
+	if strings.TrimSpace(confirm) != "CONFIRM" {
+		return errors.New("blocked: literal CONFIRM required")
+	}
+
+	evidence, err := m.buildEvidenceLocked(req, "CONFIRM", false, now)
+	if err != nil {
+		return err
+	}
+	a, err := policy.Lookup(req.Action)
+	if err != nil {
+		return err
+	}
+	if m.killSwitch && active {
+		return errors.New("blocked: kill switch is already active")
+	}
+	// Scoped exception: this plan *is* the kill-switch action. The global
+	// kill-switch gate is enforced by the state check above (activation is
+	// refused while already active) so deactivation remains approvable. All
+	// other Tier2 requirements (explicit confirmation, signed plan, expiry)
+	// are still evaluated.
+	if err := policy.Evaluate(a, *evidence, false); err != nil {
+		return err
+	}
+
+	req.Status = "approved"
+	m.consumeLocked(req, now)
+	return nil
 }
 
 func (m *Manager) ApproveWithEvidence(id, typedConfirm string, admin bool, nonceValues ...string) (*policy.Approval, error) {

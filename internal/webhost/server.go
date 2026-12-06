@@ -173,6 +173,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/discovery", s.handleDiscovery)
 	mux.HandleFunc("/api/taskos", s.handleTaskOS)
 	mux.HandleFunc("/api/chat", s.handleChat)
+	mux.HandleFunc("/api/chat/models", s.handleChatModels)
 	mux.HandleFunc("/api/approvals", s.handleApprovals)
 	mux.HandleFunc("/api/approvals/decision", s.handleApprovalDecision)
 	mux.HandleFunc("/api/report", s.handleReport)
@@ -457,6 +458,37 @@ func (s *Server) handleTaskOS(w http.ResponseWriter, r *http.Request) {
 
 type chatRequest struct {
 	Message string `json:"message"`
+	// Model is an optional model identifier selected from the local provider
+	// catalogue. It only changes the request body sent to an already
+	// validated loopback provider; it never changes the destination.
+	Model string `json:"model,omitempty"`
+}
+
+// handleChatModels returns the local model catalogue used by the chat model
+// picker. It is read-only: the underlying client only probes loopback
+// providers on the model's /models endpoint.
+func (s *Server) handleChatModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.chat == nil {
+		writeJSON(w, chat.ModelsResponse{Models: []chat.ModelInfo{}, Warnings: []string{"Chat client unavailable"}})
+		return
+	}
+	response, err := s.chat.GetModels()
+	if err != nil {
+		// A provider that is offline is not a server fault: the picker still
+		// needs a usable fallback list plus an explicit warning.
+		response.Warnings = append(response.Warnings, "Model catalogue unavailable: "+err.Error())
+	}
+	if response.Models == nil {
+		response.Models = []chat.ModelInfo{}
+	}
+	if response.Warnings == nil {
+		response.Warnings = []string{}
+	}
+	writeJSON(w, response)
 }
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
@@ -489,7 +521,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	messages := []chat.Message{{Role: "system", Content: system}, {Role: "user", Content: req.Message}}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	var final strings.Builder
-	for chunk := range s.chat.ChatStream(r.Context(), messages) {
+	for chunk := range s.chat.ChatStreamWithModel(r.Context(), messages, req.Model) {
 		if chunk.Content != "" {
 			_, _ = w.Write([]byte(chunk.Content))
 			final.WriteString(chunk.Content)

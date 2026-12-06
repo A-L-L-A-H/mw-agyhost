@@ -174,6 +174,42 @@ pre {
   color: var(--text-muted);
 }
 
+.report-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.report-toolbar button {
+  margin-top: var(--space-2);
+}
+
+.report-section-body {
+  margin: 0;
+}
+
+.chat-turn h3 {
+  margin: 0 0 var(--space-2);
+  font-size: 0.9rem;
+  color: var(--accent);
+}
+
+.chat-turn-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+}
+
+.approval-actions input.approval-confirm {
+  width: 10ch;
+  display: inline-block;
+}
+
+.approval-confirm-label {
+  display: inline-block;
+  margin-left: var(--space-2);
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

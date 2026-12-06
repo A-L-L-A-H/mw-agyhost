@@ -63,13 +63,23 @@ func DefaultProviders() []ProviderConfig {
 // perspective: they only generate completions, they never mutate state.
 var endpointLadder = []string{"/chat/completions", "/responses", "/messages"}
 
+// ChatStream streams a completion using each provider's configured model.
 func (c *Client) ChatStream(ctx context.Context, messages []Message) <-chan StreamChunk {
+	return c.ChatStreamWithModel(ctx, messages, "")
+}
+
+// ChatStreamWithModel streams a completion using an explicitly selected model.
+// An empty model keeps each provider's configured default. The selection is
+// only ever sent to a provider that has already passed
+// ValidateLoopbackBaseURL, so choosing a model can never widen the egress
+// posture: it changes the request body, not the destination.
+func (c *Client) ChatStreamWithModel(ctx context.Context, messages []Message, model string) <-chan StreamChunk {
 	out := make(chan StreamChunk, 16)
 	go func() {
 		defer close(out)
 		var lastErr error
 		for _, p := range c.providers {
-			err := c.tryProvider(ctx, p, messages, out)
+			err := c.tryProvider(ctx, p, model, messages, out)
 			if err == nil {
 				return
 			}
@@ -84,14 +94,14 @@ func (c *Client) ChatStream(ctx context.Context, messages []Message) <-chan Stre
 	return out
 }
 
-func (c *Client) tryProvider(ctx context.Context, p ProviderConfig, messages []Message, out chan<- StreamChunk) error {
+func (c *Client) tryProvider(ctx context.Context, p ProviderConfig, model string, messages []Message, out chan<- StreamChunk) error {
 	if err := ValidateLoopbackBaseURL(p.BaseURL); err != nil {
 		return err
 	}
 
 	var lastErr error
 	for _, endpoint := range endpointLadder {
-		err := c.tryEndpoint(ctx, p, endpoint, messages, out)
+		err := c.tryEndpoint(ctx, p, endpoint, model, messages, out)
 		if err == nil {
 			return nil
 		}
@@ -100,9 +110,13 @@ func (c *Client) tryProvider(ctx context.Context, p ProviderConfig, messages []M
 	return lastErr
 }
 
-func (c *Client) tryEndpoint(ctx context.Context, p ProviderConfig, endpoint string, messages []Message, out chan<- StreamChunk) error {
+func (c *Client) tryEndpoint(ctx context.Context, p ProviderConfig, endpoint string, model string, messages []Message, out chan<- StreamChunk) error {
+	requestModel := strings.TrimSpace(model)
+	if requestModel == "" {
+		requestModel = p.Model
+	}
 	reqBody := map[string]any{
-		"model":    p.Model,
+		"model":    requestModel,
 		"messages": messages,
 		"stream":   true,
 	}

@@ -285,11 +285,11 @@ func (c *Client) fetchModels(ctx context.Context, p ProviderConfig) ([]ModelInfo
 func ModelWarnings(models []ModelInfo) []string {
 	warnings := []string{}
 	for _, m := range models {
-		if m.FS {
+		if m.FS || m.ID == "group/fs" {
 			warnings = append(warnings, fmt.Sprintf("model %q enables filesystem access; opt-in only", m.ID))
 			continue
 		}
-		if m.Group {
+		if m.Group || strings.HasPrefix(m.ID, "group/") {
 			warnings = append(warnings, fmt.Sprintf("model %q belongs to the group namespace and may require opt-in", m.ID))
 		}
 	}

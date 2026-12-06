@@ -70,6 +70,136 @@ func TestChatStreamSSE(t *testing.T) {
 	}
 }
 
+func TestChatStreamFallsBackToResponsesEndpoint(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path != "/responses" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"delta\":\"resp\"}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	c := NewClient(ProviderConfig{Name: "test", BaseURL: srv.URL, Model: "m"})
+	chunks := c.ChatStream(context.Background(), []Message{{Role: "user", Content: "hello"}})
+	var text string
+	for ch := range chunks {
+		text += ch.Content
+	}
+	if text != "resp" {
+		t.Fatalf("unexpected text %q", text)
+	}
+	if len(paths) < 2 || paths[0] != "/chat/completions" || paths[1] != "/responses" {
+		t.Fatalf("unexpected fallback ladder %v", paths)
+	}
+}
+
+func TestChatStreamFallsBackToMessagesEndpoint(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path != "/messages" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"message\":{\"content\":\"msg\"}}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	c := NewClient(ProviderConfig{Name: "test", BaseURL: srv.URL, Model: "m"})
+	chunks := c.ChatStream(context.Background(), []Message{{Role: "user", Content: "hello"}})
+	var text string
+	for ch := range chunks {
+		text += ch.Content
+	}
+	if text != "msg" {
+		t.Fatalf("unexpected text %q", text)
+	}
+	if len(paths) != 3 || paths[2] != "/messages" {
+		t.Fatalf("unexpected fallback ladder %v", paths)
+	}
+}
+
+func TestGetModels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"group/never-stuck"},{"id":"group/fs"},{"id":"auto/gemini-flash-latest"}]}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(ProviderConfig{Name: "magpie", BaseURL: srv.URL, Model: "group/never-stuck"})
+	resp, err := c.GetModels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Provider != "magpie" {
+		t.Fatalf("unexpected provider %q", resp.Provider)
+	}
+	if resp.Selected != "group/never-stuck" {
+		t.Fatalf("unexpected selected model %q", resp.Selected)
+	}
+	if len(resp.Models) != 3 {
+		t.Fatalf("unexpected model count %d", len(resp.Models))
+	}
+	joined := strings.Join(resp.Warnings, "|")
+	if !strings.Contains(joined, "group/fs") {
+		t.Fatalf("expected group/fs warning, got %v", resp.Warnings)
+	}
+	if !strings.Contains(joined, "group namespace") {
+		t.Fatalf("expected group namespace warning, got %v", resp.Warnings)
+	}
+}
+
+func TestModelWarningsGroupFS(t *testing.T) {
+	warnings := ModelWarnings([]ModelInfo{{ID: "group/fs"}, {ID: "group/never-stuck"}, {ID: "auto/x"}})
+	joined := strings.Join(warnings, "|")
+	if !strings.Contains(joined, "group/fs") {
+		t.Fatalf("expected group/fs warning, got %v", warnings)
+	}
+	if !strings.Contains(joined, "filesystem") {
+		t.Fatalf("expected filesystem warning, got %v", warnings)
+	}
+}
+
+func TestValidateLoopbackBaseURL(t *testing.T) {
+	good := []string{
+		"http://127.0.0.1:3425/v1",
+		"http://localhost:1234/v1",
+		"http://[::1]:3425/v1",
+	}
+	for _, raw := range good {
+		if err := ValidateLoopbackBaseURL(raw); err != nil {
+			t.Fatalf("expected %q valid: %v", raw, err)
+		}
+	}
+	bad := []string{
+		"",
+		"http://127.0.0.1.evil.com:3425/v1",
+		"http://127.0.0.1:3425.evil.com/v1",
+		"http://127.0.0.1/v1",
+		"http://127.0.0.1:0/v1",
+		"http://127.0.0.1:99999/v1",
+		"https://api.example.com/v1",
+		"ftp://127.0.0.1:21/v1",
+		"http://user:pass@127.0.0.1:3425/v1",
+	}
+	for _, raw := range bad {
+		if err := ValidateLoopbackBaseURL(raw); err == nil {
+			t.Fatalf("expected %q rejected", raw)
+		}
+	}
+}
+
 func TestChatStreamRejectsNonLoopback(t *testing.T) {
 	c := NewClient(ProviderConfig{Name: "remote", BaseURL: "https://api.example.com/v1", Model: "m"})
 	chunks := c.ChatStream(context.Background(), []Message{{Role: "user", Content: "x"}})

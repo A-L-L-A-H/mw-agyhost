@@ -1,6 +1,5 @@
 version: 2
-title: "A-L-L-A-H Host Assistant"
-project_name: mw-agyhost
+name: mw-agyhost
 release:
   github:
     owner: A-L-L-A-H

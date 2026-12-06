@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.1](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.2.0...v1.2.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **release:** always cut a patch release from promoted commits ([77970b7](https://github.com/A-L-L-A-H/mw-agyhost/commit/77970b7896a6b4691c401781205f2a6f72c15e8b))
+* **release:** always cut a patch release from promoted commits ([2c3cd0e](https://github.com/A-L-L-A-H/mw-agyhost/commit/2c3cd0e22bb1b0fde23f71410679f1f136fefff3))
+
 ## [1.2.0](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.1.0...v1.2.0) (2026-12-06)
 
 

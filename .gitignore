@@ -50,5 +50,6 @@ Desktop.ini
 /.plan/*/.leases.local.json
 /plan-taskos
 
-# Go fuzz artifacts
-/testdata/fuzz/
+# Local build and coverage artifacts
+/agy-host
+/coverage-linux.out

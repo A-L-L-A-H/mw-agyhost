@@ -3,5 +3,6 @@
   "release-type": "simple",
   "packages": {
     ".": {}
-  }
+  },
+  "bootstrap-sha": "b9e212f6f8b0049c0a4de23c1ea3dea459436dad"
 }

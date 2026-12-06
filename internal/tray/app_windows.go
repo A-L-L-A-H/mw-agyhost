@@ -1,5 +1,10 @@
 //go:build windows
 
+// Package tray implements the native AGY Host notification-area shell.
+//
+// The Windows implementation is pure Go: every Win32 entry point is resolved
+// lazily through golang.org/x/sys/windows LazyDLL, so the binary builds with
+// CGO_ENABLED=0 and never spawns a helper process.
 package tray
 
 import (
@@ -15,125 +20,103 @@ import (
 	"github.com/A-L-L-A-H/mw-agyhost/internal/discovery"
 )
 
-// Windows systray implementation using LazyDLL (no CGO).
-// Provides: Shell_NotifyIconW, window class + message pump, TaskbarCreated recovery,
-// WM_DPICHANGED, WM_SETTINGCHANGE. Left-click opens WebHost /chat; right-click shows context menu.
-
 var (
-	modUser32   = windows.NewLazySystemDLL("user32.dll")
-	modShell32  = windows.NewLazySystemDLL("shell32.dll")
-	modComctl32 = windows.NewLazySystemDLL("comctl32.dll")
-	modShlwapi  = windows.NewLazySystemDLL("shlwapi.dll")
+	modUser32  = windows.NewLazySystemDLL("user32.dll")
+	modShell32 = windows.NewLazySystemDLL("shell32.dll")
+	modGdi32   = windows.NewLazySystemDLL("gdi32.dll")
 
-	procRegisterClassExW          = modUser32.NewProc("RegisterClassExW")
-	procCreateWindowExW           = modUser32.NewProc("CreateWindowExW")
-	procDefWindowProcW            = modUser32.NewProc("DefWindowProcW")
-	procGetMessageW               = modUser32.NewProc("GetMessageW")
-	procDispatchMessageW          = modUser32.NewProc("DispatchMessageW")
-	procPostMessageW              = modUser32.NewProc("PostMessageW")
-	procDestroyWindow             = modUser32.NewProc("DestroyWindow")
-	procUnregisterClassW          = modUser32.NewProc("UnregisterClassW")
-	procLoadIconW                 = modUser32.NewProc("LoadIconW")
-	procLoadCursorW               = modUser32.NewProc("LoadCursorW")
-	procGetModuleHandleW          = modUser32.NewProc("GetModuleHandleW")
-	procSetWindowLongPtrW         = modUser32.NewProc("SetWindowLongPtrW")
-	procGetWindowLongPtrW         = modUser32.NewProc("GetWindowLongPtrW")
-	procShell_NotifyIconW         = modShell32.NewProc("Shell_NotifyIconW")
-	procRegisterWindowMessageW    = modUser32.NewProc("RegisterWindowMessageW")
-	procGetDpiForWindow           = modUser32.NewProc("GetDpiForWindow")
-	procSetProcessDPIAware        = modUser32.NewProc("SetProcessDPIAware")
-	procEnableNonClientDpiScaling = modUser32.NewProc("EnableNonClientDpiScaling")
-	procTrackPopupMenu            = modUser32.NewProc("TrackPopupMenu")
-	procCreatePopupMenu           = modUser32.NewProc("CreatePopupMenu")
-	procAppendMenuW               = modUser32.NewProc("AppendMenuW")
-	procDestroyMenu               = modUser32.NewProc("DestroyMenu")
-	procGetCursorPos              = modUser32.NewProc("GetCursorPos")
-	procSetForegroundWindow       = modUser32.NewProc("SetForegroundWindow")
-	procPostQuitMessage           = modUser32.NewProc("PostQuitMessage")
+	procRegisterClassExW       = modUser32.NewProc("RegisterClassExW")
+	procCreateWindowExW        = modUser32.NewProc("CreateWindowExW")
+	procDefWindowProcW         = modUser32.NewProc("DefWindowProcW")
+	procGetMessageW            = modUser32.NewProc("GetMessageW")
+	procDispatchMessageW       = modUser32.NewProc("DispatchMessageW")
+	procPostMessageW           = modUser32.NewProc("PostMessageW")
+	procDestroyWindow          = modUser32.NewProc("DestroyWindow")
+	procUnregisterClassW       = modUser32.NewProc("UnregisterClassW")
+	procLoadIconW              = modUser32.NewProc("LoadIconW")
+	procLoadCursorW            = modUser32.NewProc("LoadCursorW")
+	procGetModuleHandleW       = modUser32.NewProc("GetModuleHandleW")
+	procSetWindowLongPtrW      = modUser32.NewProc("SetWindowLongPtrW")
+	procRegisterWindowMessageW = modUser32.NewProc("RegisterWindowMessageW")
+	procSetProcessDPIAware     = modUser32.NewProc("SetProcessDPIAware")
+	procTrackPopupMenu         = modUser32.NewProc("TrackPopupMenu")
+	procCreatePopupMenu        = modUser32.NewProc("CreatePopupMenu")
+	procAppendMenuW            = modUser32.NewProc("AppendMenuW")
+	procDestroyMenu            = modUser32.NewProc("DestroyMenu")
+	procGetCursorPos           = modUser32.NewProc("GetCursorPos")
+	procSetForegroundWindow    = modUser32.NewProc("SetForegroundWindow")
+	procPostQuitMessage        = modUser32.NewProc("PostQuitMessage")
+	procFillRect               = modUser32.NewProc("FillRect")
+
+	procShellNotifyIconW = modShell32.NewProc("Shell_NotifyIconW")
+	procShellExecuteW    = modShell32.NewProc("ShellExecuteW")
+
+	procCreateDCW          = modGdi32.NewProc("CreateDCW")
+	procCreateCompatibleDC = modGdi32.NewProc("CreateCompatibleDC")
+	procDeleteDC           = modGdi32.NewProc("DeleteDC")
+	procSelectObject       = modGdi32.NewProc("SelectObject")
+	procDeleteObject       = modGdi32.NewProc("DeleteObject")
+	procCreateSolidBrush   = modGdi32.NewProc("CreateSolidBrush")
+	procEllipse            = modGdi32.NewProc("Ellipse")
+	procCreateDIBSection   = modGdi32.NewProc("CreateDIBSection")
+	procCreateIconIndirect = modGdi32.NewProc("CreateIconIndirect")
+	procDestroyIcon        = modGdi32.NewProc("DestroyIcon")
 )
 
+// trayClassName is the registered Win32 window class for the hidden tray window.
+const trayClassName = "AGYHostTrayClass"
+
 const (
-	// Window messages
+	// Window messages.
+	WM_DESTROY       = 0x0002
+	WM_CLOSE         = 0x0010
+	WM_SETTINGCHANGE = 0x001A
+	WM_DPICHANGED    = 0x02E0
 	WM_USER          = 0x0400
 	WM_TRAYICON      = WM_USER + 1
-	WM_DPICHANGED    = 0x02E0
-	WM_SETTINGCHANGE = 0x001A
-	WM_DESTROY       = 0x0002
-	WM_COMMAND       = 0x0111
 	WM_LBUTTONUP     = 0x0202
 	WM_RBUTTONUP     = 0x0205
 	WM_CONTEXTMENU   = 0x007B
 
-	// Window styles
-	WS_OVERLAPPED   = 0x00000000
-	WS_POPUP        = 0x80000000
-	WS_CHILD        = 0x40000000
-	WS_MINIMIZE     = 0x20000000
-	WS_VISIBLE      = 0x10000000
-	WS_DISABLED     = 0x08000000
-	WS_CLIPSIBLINGS = 0x04000000
-	WS_CLIPCHILDREN = 0x02000000
-	WS_MAXIMIZE     = 0x01000000
-	WS_CAPTION      = 0x00C00000
-	WS_BORDER       = 0x00800000
-	WS_DLGFRAME     = 0x00400000
-	WS_VSCROLL      = 0x00200000
-	WS_HSCROLL      = 0x00100000
-	WS_SYSMENU      = 0x00080000
-	WS_THICKFRAME   = 0x00040000
-	WS_GROUP        = 0x00020000
-	WS_TABSTOP      = 0x00010000
-
+	// Window styles.
+	WS_POPUP         = 0x80000000
 	WS_EX_TOOLWINDOW = 0x00000080
 	WS_EX_NOACTIVATE = 0x08000000
+	CS_HREDRAW       = 0x0002
+	CS_VREDRAW       = 0x0001
 
-	// Class styles
-	CS_HREDRAW = 0x0002
-	CS_VREDRAW = 0x0001
-	CS_DBLCLKS = 0x0008
+	IDI_APPLICATION = 32512
+	IDC_ARROW       = 32512
+	COLOR_WINDOW    = 5
+	HWND_MESSAGE    = ^uintptr(2)
+	GWLP_USERDATA   = ^uintptr(20)
 
-	// Shell_NotifyIcon
+	// Shell_NotifyIcon.
 	NIM_ADD        = 0x00000000
 	NIM_MODIFY     = 0x00000001
 	NIM_DELETE     = 0x00000002
-	NIM_SETFOCUS   = 0x00000003
 	NIM_SETVERSION = 0x00000004
 
-	NIF_MESSAGE  = 0x00000001
-	NIF_ICON     = 0x00000002
-	NIF_TIP      = 0x00000004
-	NIF_STATE    = 0x00000008
-	NIF_INFO     = 0x00000010
-	NIF_GUID     = 0x00000020
-	NIF_REALTIME = 0x00000040
-	NIF_SHOWTIP  = 0x00000080
+	NIF_MESSAGE = 0x00000001
+	NIF_ICON    = 0x00000002
+	NIF_TIP     = 0x00000004
+	NIF_SHOWTIP = 0x00000080
 
 	NOTIFYICON_VERSION_4 = 4
 
-	// Icon/Menu
+	// Context menu.
 	TPM_LEFTALIGN   = 0x0000
 	TPM_RIGHTBUTTON = 0x0002
 	TPM_RETURNCMD   = 0x0100
+	MF_STRING       = 0x00000000
+	MF_SEPARATOR    = 0x00000800
 
-	MF_STRING    = 0x00000000
-	MF_SEPARATOR = 0x00000800
-
-	// LoadIcon/LoadCursor
-	IDI_APPLICATION = 32512
-	IDC_ARROW       = 32512
-
-	// Colors
-	COLOR_WINDOW = 5
-
-	// Window Long
-	GWLP_USERDATA = ^uintptr(20) // -21 as unsigned index
-	GWLP_WNDPROC  = ^uintptr(3)  // -4 as unsigned index
-
-	// HWND
-	HWND_MESSAGE = ^uintptr(2) // -3
+	// GDI.
+	DIB_RGB_COLORS = 0
+	BI_RGB         = 0
 )
 
-type WNDCLASSEXW struct {
+type wndClassExW struct {
 	CbSize        uint32
 	Style         uint32
 	LpfnWndProc   uintptr
@@ -148,23 +131,30 @@ type WNDCLASSEXW struct {
 	HIconSm       windows.Handle
 }
 
-type POINT struct {
+type point struct {
 	X int32
 	Y int32
 }
 
-type MSG struct {
+type rect struct {
+	Left   int32
+	Top    int32
+	Right  int32
+	Bottom int32
+}
+
+type msg struct {
 	Hwnd    windows.Handle
 	Message uint32
-	_       uint32 // padding: aligns WParam on x64
+	_       uint32
 	WParam  uintptr
 	LParam  uintptr
 	Time    uint32
-	_       uint32 // padding: aligns Pt on x64
-	Pt      POINT
+	_       uint32
+	Pt      point
 }
 
-type NOTIFYICONDATAW struct {
+type notifyIconDataW struct {
 	CbSize           uint32
 	Hwnd             windows.Handle
 	UID              uint32
@@ -182,75 +172,107 @@ type NOTIFYICONDATAW struct {
 	HBalloonIcon     windows.Handle
 }
 
+type bitmapInfoHeader struct {
+	Size          uint32
+	Width         int32
+	Height        int32
+	Planes        uint16
+	BitCount      uint16
+	Compression   uint32
+	SizeImage     uint32
+	XPelsPerMeter int32
+	YPelsPerMeter int32
+	ClrUsed       uint32
+	ClrImportant  uint32
+}
+
+type bitmapInfo struct {
+	Header bitmapInfoHeader
+	Colors [2]uint32
+}
+
+type iconInfo struct {
+	FiBitmap   windows.Handle
+	FiMask     windows.Handle
+	FiXHotspot uint32
+	FiYHotspot uint32
+}
+
+// App is the native notification-area shell.
 type App struct {
 	webAddr string
 	radar   *discovery.Radar
 
-	hwnd              windows.Handle
-	classAtom         uint16
-	hInstance         windows.Handle
-	trayUID           uint32
-	trayAdded         bool
-	menu              *Menu
-	badge             Badge
-	badgeMu           sync.Mutex
-	clickCh           chan struct{}
-	quitCh            chan struct{}
-	taskbarCreated    uint32
-	taskbarCreatedMsg uint32
-	wg                sync.WaitGroup
-	errOnce           sync.Once
-	initErr           error
+	menu  *Menu
+	badge Badge
+
+	mu     sync.Mutex
+	badgeM sync.Mutex
+	iconM  sync.Mutex
+
+	hwnd       windows.Handle
+	classAtom  uint16
+	hInstance  windows.Handle
+	trayUID    uint32
+	trayAdded  bool
+	cleanedUp  bool
+	taskbarMsg uint32
+	icons      map[Status]windows.Handle
 }
 
+// New creates the tray application shell bound to the local WebHost address.
 func New(webAddr string, radar *discovery.Radar) *App {
 	return &App{
 		webAddr: webAddr,
 		radar:   radar,
 		menu:    NewMenu(),
 		badge:   Healthy(),
-		clickCh: make(chan struct{}, 1),
-		quitCh:  make(chan struct{}),
 		trayUID: 1,
+		icons:   make(map[Status]windows.Handle),
 	}
 }
 
+// Menu exposes the platform-neutral context menu model.
 func (a *App) Menu() *Menu { return a.menu }
 
+// Badge returns the current status badge.
 func (a *App) Badge() Badge {
-	a.badgeMu.Lock()
-	defer a.badgeMu.Unlock()
+	a.badgeM.Lock()
+	defer a.badgeM.Unlock()
 	return a.badge
 }
 
+// SetBadge updates the status badge and repaints the notification icon.
 func (a *App) SetBadge(b Badge) {
-	a.badgeMu.Lock()
+	a.badgeM.Lock()
 	a.badge = b
-	a.badgeMu.Unlock()
+	a.badgeM.Unlock()
 	a.updateTrayIcon()
 }
 
-// SetAction assigns a callback for a menu action.
+// SetAction registers the callback invoked when the named menu action fires.
 func (a *App) SetAction(action string, fn ActionFunc) {
 	a.menu.SetAction(action, fn)
 }
 
+// OpenURL opens the given URL in the default browser.
+func (a *App) OpenURL(url string) {
+	a.openURL(url)
+}
+
+// Run installs the notification icon and pumps Win32 messages until the
+// context is cancelled. A native initialisation failure is returned to the
+// caller instead of being silently degraded to a console stub.
 func (a *App) Run(ctx context.Context) error {
 	if a.radar != nil {
 		a.radar.ScanOnce()
 	}
 
-	// Initialize the tray
 	if err := a.initTray(); err != nil {
-		// Fallback: print URL and wait
-		fmt.Println("AGY Host UI:", a.webAddr+"/chat")
-		<-ctx.Done()
-		return err
+		return fmt.Errorf("tray: native notification area init failed (UI %s/chat): %w", a.webAddr, err)
 	}
-
-	// Run the message pump on the same OS thread that created the hidden window.
-	// GetMessageW only delivers thread-queued messages to the creating thread.
 	defer a.shutdown()
+
 	a.messagePump(ctx)
 	return nil
 }
@@ -258,21 +280,21 @@ func (a *App) Run(ctx context.Context) error {
 func (a *App) initTray() error {
 	runtime.LockOSThread()
 
-	// DPI awareness
 	procSetProcessDPIAware.Call()
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	a.hInstance = windows.Handle(hInst)
 
-	// Register window class
-	className, _ := windows.UTF16PtrFromString("AGYHostTrayClass")
-	wc := WNDCLASSEXW{
-		CbSize:        uint32(unsafe.Sizeof(WNDCLASSEXW{})),
+	className, err := windows.UTF16PtrFromString(trayClassName)
+	if err != nil {
+		return fmt.Errorf("class name: %w", err)
+	}
+	wc := wndClassExW{
+		CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 		Style:         CS_HREDRAW | CS_VREDRAW,
 		LpfnWndProc:   windows.NewCallback(a.wndProc),
 		HInstance:     a.hInstance,
-		HIcon:         0,
-		HCursor:       windows.Handle(LoadCursor(0, IDC_ARROW)),
+		HCursor:       windows.Handle(loadCursor(0, IDC_ARROW)),
 		HbrBackground: windows.Handle(COLOR_WINDOW + 1),
 		LpszClassName: className,
 	}
@@ -282,14 +304,13 @@ func (a *App) initTray() error {
 	}
 	a.classAtom = uint16(atom)
 
-	// Create message-only window
 	hwnd, _, _ := procCreateWindowExW.Call(
-		WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
+		uintptr(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE),
 		uintptr(unsafe.Pointer(className)),
 		0,
-		WS_POPUP,
+		uintptr(WS_POPUP),
 		0, 0, 0, 0,
-		HWND_MESSAGE,
+		uintptr(HWND_MESSAGE),
 		0,
 		uintptr(a.hInstance),
 		0,
@@ -299,111 +320,102 @@ func (a *App) initTray() error {
 	}
 	a.hwnd = windows.Handle(hwnd)
 
-	// Store self pointer
-	procSetWindowLongPtrW.Call(uintptr(a.hwnd), GWLP_USERDATA, uintptr(unsafe.Pointer(a)))
+	// Keep the App pointer reachable from the window procedure.
+	procSetWindowLongPtrW.Call(uintptr(a.hwnd), uintptr(GWLP_USERDATA), uintptr(unsafe.Pointer(a)))
 
-	// Register TaskbarCreated message
-	taskbarMsg, _ := windows.UTF16PtrFromString("TaskbarCreated")
-	ret, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(taskbarMsg)))
-	a.taskbarCreatedMsg = uint32(ret)
-
-	// Initialize tray icon
-	if err := a.addTrayIcon(); err != nil {
-		return err
+	msgName, err := windows.UTF16PtrFromString("TaskbarCreated")
+	if err != nil {
+		return fmt.Errorf("TaskbarCreated message: %w", err)
+	}
+	ret, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(msgName)))
+	if ret != 0 {
+		a.taskbarMsg = uint32(ret)
 	}
 
-	// Build context menu
-	a.buildMenu()
-
-	return nil
+	return a.addTrayIcon()
 }
 
 func (a *App) addTrayIcon() error {
-	nid := NOTIFYICONDATAW{
-		CbSize:           uint32(unsafe.Sizeof(NOTIFYICONDATAW{})),
+	badge := a.Badge()
+	icon, err := a.iconFor(badge.Status)
+	if err != nil {
+		return fmt.Errorf("status icon: %w", err)
+	}
+
+	nid := notifyIconDataW{
+		CbSize:           uint32(unsafe.Sizeof(notifyIconDataW{})),
 		Hwnd:             a.hwnd,
 		UID:              a.trayUID,
 		UFlags:           NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
 		UCallbackMessage: WM_TRAYICON,
-		HIcon:            LoadIcon(0, IDI_APPLICATION),
+		HIcon:            icon,
 	}
-	copy(nid.SzTip[:], utf16FromString("AGY Host"))
-	nid.DwState = 0
-	nid.DwStateMask = 0
+	copyUTF16(nid.SzTip[:], badgeTooltip(badge))
 
-	ret, _, _ := procShell_NotifyIconW.Call(NIM_ADD, uintptr(unsafe.Pointer(&nid)))
+	ret, _, _ := procShellNotifyIconW.Call(NIM_ADD, uintptr(unsafe.Pointer(&nid)))
 	if ret == 0 {
-		return errors.New("Shell_NotifyIconW NIM_ADD failed")
+		return errors.New("Shell_NotifyIconW(NIM_ADD) failed")
 	}
 	a.trayAdded = true
 
-	// Set version
 	nid.UFlags = 0
 	nid.UTimeout = NOTIFYICON_VERSION_4
-	if ret, _, _ = procShell_NotifyIconW.Call(NIM_SETVERSION, uintptr(unsafe.Pointer(&nid))); ret == 0 {
-		return errors.New("Shell_NotifyIconW NIM_SETVERSION failed")
+	if ret, _, _ = procShellNotifyIconW.Call(NIM_SETVERSION, uintptr(unsafe.Pointer(&nid))); ret == 0 {
+		return errors.New("Shell_NotifyIconW(NIM_SETVERSION) failed")
 	}
 	return nil
 }
 
 func (a *App) updateTrayIcon() {
-	if !a.trayAdded {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.trayAdded || a.hwnd == 0 {
 		return
 	}
-	a.badgeMu.Lock()
-	badge := a.badge
-	a.badgeMu.Unlock()
 
-	nid := NOTIFYICONDATAW{
-		CbSize:           uint32(unsafe.Sizeof(NOTIFYICONDATAW{})),
+	badge := a.Badge()
+	icon, err := a.iconFor(badge.Status)
+	if err != nil {
+		return
+	}
+
+	nid := notifyIconDataW{
+		CbSize:           uint32(unsafe.Sizeof(notifyIconDataW{})),
 		Hwnd:             a.hwnd,
 		UID:              a.trayUID,
-		UFlags:           NIF_ICON | NIF_TIP | NIF_STATE,
+		UFlags:           NIF_ICON | NIF_TIP | NIF_SHOWTIP,
 		UCallbackMessage: WM_TRAYICON,
-		HIcon:            a.badgeIcon(badge),
-		DwState:          a.badgeState(badge),
-		DwStateMask:      0xFFFFFFFF,
+		HIcon:            icon,
 	}
-	copy(nid.SzTip[:], utf16FromString(a.badgeTooltip(badge)))
+	copyUTF16(nid.SzTip[:], badgeTooltip(badge))
 
-	procShell_NotifyIconW.Call(NIM_MODIFY, uintptr(unsafe.Pointer(&nid)))
+	procShellNotifyIconW.Call(NIM_MODIFY, uintptr(unsafe.Pointer(&nid)))
 }
 
-func (a *App) badgeIcon(b Badge) windows.Handle {
-	// Use system icon for now; could load custom icons per state
-	return LoadIcon(0, IDI_APPLICATION)
-}
+// iconFor returns a cached notification icon for the given status. Icons are
+// generated with GDI so the tray is not limited to the stock application icon.
+func (a *App) iconFor(status Status) (windows.Handle, error) {
+	a.iconM.Lock()
+	defer a.iconM.Unlock()
 
-func (a *App) badgeState(b Badge) uint32 {
-	switch b.Status {
-	case StatusApprovalPending:
-		return 1 // NIS_SHAREDICON (not standard, but placeholder)
-	case StatusDegraded, StatusKillSwitch:
-		return 2
-	case StatusBusy:
-		return 4
+	if h, ok := a.icons[status]; ok && h != 0 {
+		return h, nil
 	}
-	return 0
-}
-
-func (a *App) badgeTooltip(b Badge) string {
-	switch b.Status {
-	case StatusHealthy:
-		return "AGY Host - Healthy"
-	case StatusApprovalPending:
-		return fmt.Sprintf("AGY Host - %d approval(s) pending", b.Count)
-	case StatusDegraded:
-		return "AGY Host - Degraded"
-	case StatusKillSwitch:
-		return "AGY Host - Kill Switch Engaged"
-	case StatusBusy:
-		return "AGY Host - Busy"
+	color, ok := statusColors[status]
+	if !ok {
+		color = statusColors[StatusHealthy]
 	}
-	return "AGY Host"
-}
-
-func (a *App) buildMenu() {
-	// Menu is rebuilt on demand in showContextMenu
+	h, err := createStatusIcon(color)
+	if err != nil {
+		// Fall back to the stock application icon rather than losing the tray.
+		if fallback := windows.Handle(loadIcon(0, IDI_APPLICATION)); fallback != 0 {
+			a.icons[status] = fallback
+			return fallback, nil
+		}
+		return 0, err
+	}
+	a.icons[status] = h
+	return h, nil
 }
 
 func (a *App) showContextMenu() {
@@ -415,21 +427,24 @@ func (a *App) showContextMenu() {
 
 	items := a.menu.Menu()
 	for i, item := range items {
-		label, _ := windows.UTF16PtrFromString(item.Label)
+		label, err := windows.UTF16PtrFromString(item.Label)
+		if err != nil {
+			continue
+		}
 		id := uintptr(i + 1)
-		procAppendMenuW.Call(hMenu, MF_STRING, id, uintptr(unsafe.Pointer(label)))
+		procAppendMenuW.Call(hMenu, uintptr(MF_STRING), id, uintptr(unsafe.Pointer(label)))
 		if i < len(items)-1 && item.Action != ActionQuit {
-			procAppendMenuW.Call(hMenu, MF_SEPARATOR, 0, 0)
+			procAppendMenuW.Call(hMenu, uintptr(MF_SEPARATOR), 0, 0)
 		}
 	}
 
-	var pt POINT
+	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 
 	procSetForegroundWindow.Call(uintptr(a.hwnd))
 	cmd, _, _ := procTrackPopupMenu.Call(
 		hMenu,
-		TPM_LEFTALIGN|TPM_RIGHTBUTTON|TPM_RETURNCMD,
+		uintptr(TPM_LEFTALIGN|TPM_RIGHTBUTTON|TPM_RETURNCMD),
 		uintptr(pt.X),
 		uintptr(pt.Y),
 		0,
@@ -445,75 +460,109 @@ func (a *App) showContextMenu() {
 	}
 }
 
-func (a *App) openChatURL() {
-	// Left-click: open WebHost /chat URL
-	// Use ShellExecuteW via shlwapi or user32
-	url, _ := windows.UTF16PtrFromString(a.webAddr + "/chat")
-	open, _ := windows.UTF16PtrFromString("open")
-	modShell32.NewProc("ShellExecuteW").Call(
+func (a *App) openURL(rawURL string) {
+	url, err := windows.UTF16PtrFromString(rawURL)
+	if err != nil {
+		return
+	}
+	verb, err := windows.UTF16PtrFromString("open")
+	if err != nil {
+		return
+	}
+	procShellExecuteW.Call(
 		0,
-		uintptr(unsafe.Pointer(open)),
+		uintptr(unsafe.Pointer(verb)),
 		uintptr(unsafe.Pointer(url)),
 		0,
 		0,
-		1, // SW_SHOWNORMAL
+		uintptr(1), // SW_SHOWNORMAL
 	)
+}
+
+func (a *App) openChatURL() {
+	a.openURL(a.webAddr + "/chat")
 }
 
 func (a *App) messagePump(ctx context.Context) {
 	runtime.LockOSThread()
 
-	var msg MSG
-	for {
+	// GetMessageW blocks the OS thread, so cancellation is signalled by
+	// posting a close message from a watcher goroutine.
+	stop := make(chan struct{})
+	go func() {
 		select {
 		case <-ctx.Done():
-			procPostMessageW.Call(uintptr(a.hwnd), WM_DESTROY, 0, 0)
-			return
-		default:
+			a.mu.Lock()
+			hwnd := a.hwnd
+			a.mu.Unlock()
+			if hwnd != 0 {
+				procPostMessageW.Call(uintptr(hwnd), uintptr(WM_CLOSE), 0, 0)
+			}
+		case <-stop:
 		}
+	}()
+	defer close(stop)
 
+	var m msg
+	for {
 		ret, _, _ := procGetMessageW.Call(
-			uintptr(unsafe.Pointer(&msg)),
+			uintptr(unsafe.Pointer(&m)),
 			0,
 			0,
 			0,
 		)
-		if ret == 0 { // WM_QUIT
+		if ret == 0 {
 			return
 		}
-		if ret == ^uintptr(0) { // -1 error
+		if ret == ^uintptr(0) {
 			continue
 		}
-
-		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 }
 
-func (a *App) wndProc(hwnd windows.Handle, msg uint32, wParam, lParam uintptr) uintptr {
-	switch msg {
+// wndProc is the hidden window procedure. Every argument is uintptr-sized so
+// windows.NewCallback accepts it.
+func (a *App) wndProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+	switch uint32(msg) {
 	case WM_TRAYICON:
 		return a.onTrayIcon(wParam, lParam)
 	case WM_DPICHANGED:
-		// DPI changed; could reload icons at new scale
+		// DPI changed: repaint the icon so the shell re-renders it at the new scale.
+		a.updateTrayIcon()
 		return 0
 	case WM_SETTINGCHANGE:
-		// System settings changed; could refresh theme
+		// Theme or scale change: refresh the tooltip and icon.
+		a.updateTrayIcon()
 		return 0
-	case a.taskbarCreatedMsg:
-		// Taskbar recreated; re-add tray icon
-		a.addTrayIcon()
+	case WM_CLOSE:
+		procDestroyWindow.Call(hwnd)
 		return 0
 	case WM_DESTROY:
 		a.removeTrayIcon()
 		procPostQuitMessage.Call(0)
 		return 0
 	}
-	ret, _, _ := procDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+	if a.taskbarMsg != 0 && uint32(msg) == a.taskbarMsg {
+		// Explorer restarted: re-add the notification icon.
+		a.mu.Lock()
+		a.trayAdded = false
+		a.mu.Unlock()
+		if err := a.addTrayIcon(); err != nil {
+			return 0
+		}
+		a.updateTrayIcon()
+		return 0
+	}
+	ret, _, _ := procDefWindowProcW.Call(hwnd, msg, wParam, lParam)
 	return ret
 }
 
 func (a *App) onTrayIcon(wParam, lParam uintptr) uintptr {
-	switch lParam {
+	// With NOTIFYICON_VERSION_4 the event code is the low word of lParam and
+	// the icon id is the high word.
+	event := uint32(lParam & 0xFFFF)
+	switch event {
 	case WM_LBUTTONUP:
 		a.openChatURL()
 	case WM_RBUTTONUP, WM_CONTEXTMENU:
@@ -523,44 +572,206 @@ func (a *App) onTrayIcon(wParam, lParam uintptr) uintptr {
 }
 
 func (a *App) removeTrayIcon() {
-	if a.trayAdded {
-		nid := NOTIFYICONDATAW{
-			CbSize: uint32(unsafe.Sizeof(NOTIFYICONDATAW{})),
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cleanedUp {
+		return
+	}
+	a.cleanedUp = true
+
+	// Destroy cached icons first.
+	a.iconM.Lock()
+	for _, h := range a.icons {
+		if h != 0 {
+			procDestroyIcon.Call(uintptr(h))
+		}
+	}
+	a.icons = make(map[Status]windows.Handle)
+	a.iconM.Unlock()
+
+	if a.trayAdded && a.hwnd != 0 {
+		nid := notifyIconDataW{
+			CbSize: uint32(unsafe.Sizeof(notifyIconDataW{})),
 			Hwnd:   a.hwnd,
 			UID:    a.trayUID,
 		}
-		procShell_NotifyIconW.Call(NIM_DELETE, uintptr(unsafe.Pointer(&nid)))
-		a.trayAdded = false
+		procShellNotifyIconW.Call(NIM_DELETE, uintptr(unsafe.Pointer(&nid)))
 	}
+	a.trayAdded = false
+
 	if a.hwnd != 0 {
 		procDestroyWindow.Call(uintptr(a.hwnd))
 		a.hwnd = 0
 	}
 	if a.classAtom != 0 {
-		className, _ := windows.UTF16PtrFromString("AGYHostTrayClass")
-		procUnregisterClassW.Call(uintptr(unsafe.Pointer(className)), uintptr(a.hInstance))
+		className, err := windows.UTF16PtrFromString(trayClassName)
+		if err == nil {
+			procUnregisterClassW.Call(uintptr(unsafe.Pointer(className)), uintptr(a.hInstance))
+		}
 		a.classAtom = 0
 	}
-	close(a.quitCh)
 }
 
 func (a *App) shutdown() {
 	a.removeTrayIcon()
-	a.wg.Wait()
 }
 
-// Helper functions using LazyProc
-func LoadIcon(hInst windows.Handle, name uintptr) windows.Handle {
+// statusColors maps a badge status to the notification icon fill colour.
+var statusColors = map[Status]uint32{
+	StatusHealthy:         0x2E7D32,
+	StatusApprovalPending: 0xF9A825,
+	StatusDegraded:        0xEF6C00,
+	StatusKillSwitch:      0xC62828,
+	StatusBusy:            0x1565C0,
+}
+
+// badgeTooltip renders the badge as human-readable text so status is never
+// conveyed by colour alone.
+func badgeTooltip(b Badge) string {
+	switch b.Status {
+	case StatusHealthy:
+		return "AGY Host - Healthy"
+	case StatusApprovalPending:
+		return fmt.Sprintf("AGY Host - %d approval(s) pending", b.Count)
+	case StatusDegraded:
+		return "AGY Host - Degraded"
+	case StatusKillSwitch:
+		return "AGY Host - Kill Switch Engaged"
+	case StatusBusy:
+		return "AGY Host - Busy"
+	}
+	return "AGY Host"
+}
+
+// createStatusIcon renders a circular, colour-coded 32x32 notification icon
+// using GDI and converts it into an HICON.
+func createStatusIcon(color uint32) (windows.Handle, error) {
+	const size = 32
+
+	dcName, err := windows.UTF16PtrFromString("DISPLAY")
+	if err != nil {
+		return 0, err
+	}
+	screenDC, _, _ := procCreateDCW.Call(uintptr(unsafe.Pointer(dcName)), 0, 0, 0)
+	if screenDC == 0 {
+		return 0, errors.New("CreateDCW failed")
+	}
+	defer procDeleteDC.Call(screenDC)
+
+	colorDC, _, _ := procCreateCompatibleDC.Call(screenDC)
+	if colorDC == 0 {
+		return 0, errors.New("CreateCompatibleDC failed")
+	}
+	defer procDeleteDC.Call(colorDC)
+
+	maskDC, _, _ := procCreateCompatibleDC.Call(screenDC)
+	if maskDC == 0 {
+		return 0, errors.New("CreateCompatibleDC(mask) failed")
+	}
+	defer procDeleteDC.Call(maskDC)
+
+	colorBmp, err := createDIBSection(colorDC, size, 24)
+	if err != nil {
+		return 0, fmt.Errorf("color bitmap: %w", err)
+	}
+	defer procDeleteObject.Call(colorBmp)
+
+	maskBmp, err := createDIBSection(maskDC, size, 1)
+	if err != nil {
+		return 0, fmt.Errorf("mask bitmap: %w", err)
+	}
+	defer procDeleteObject.Call(maskBmp)
+
+	oldColor, _, _ := procSelectObject.Call(colorDC, colorBmp)
+	defer procSelectObject.Call(colorDC, oldColor)
+	oldMask, _, _ := procSelectObject.Call(maskDC, maskBmp)
+	defer procSelectObject.Call(maskDC, oldMask)
+
+	brush, _, _ := procCreateSolidBrush.Call(uintptr(color))
+	if brush == 0 {
+		return 0, errors.New("CreateSolidBrush failed")
+	}
+	defer procDeleteObject.Call(brush)
+
+	// Colour bitmap: filled circle on a transparent-looking background.
+	oldBrush, _, _ := procSelectObject.Call(colorDC, brush)
+	procEllipse.Call(colorDC, 2, 2, size-2, size-2)
+	procSelectObject.Call(colorDC, oldBrush)
+
+	// Mask bitmap: white (transparent) everywhere, black (opaque) inside the
+	// circle.
+	whiteBrush, _, _ := procCreateSolidBrush.Call(uintptr(0x00FFFFFF))
+	if whiteBrush == 0 {
+		return 0, errors.New("CreateSolidBrush(mask) failed")
+	}
+	defer procDeleteObject.Call(whiteBrush)
+	blackBrush, _, _ := procCreateSolidBrush.Call(0)
+	if blackBrush == 0 {
+		return 0, errors.New("CreateSolidBrush(mask black) failed")
+	}
+	defer procDeleteObject.Call(blackBrush)
+
+	oldBrush, _, _ = procSelectObject.Call(maskDC, whiteBrush)
+	full := rect{Left: 0, Top: 0, Right: size, Bottom: size}
+	procFillRect.Call(maskDC, uintptr(unsafe.Pointer(&full)), whiteBrush)
+	procSelectObject.Call(maskDC, blackBrush)
+	procEllipse.Call(maskDC, 2, 2, size-2, size-2)
+	procSelectObject.Call(maskDC, oldBrush)
+
+	info := iconInfo{FiBitmap: windows.Handle(colorBmp), FiMask: windows.Handle(maskBmp)}
+	icon, _, _ := procCreateIconIndirect.Call(uintptr(unsafe.Pointer(&info)))
+	if icon == 0 {
+		return 0, errors.New("CreateIconIndirect failed")
+	}
+	return windows.Handle(icon), nil
+}
+
+// createDIBSection allocates a top-down DIB section of the requested size and
+// bit depth, returning the HBITMAP.
+func createDIBSection(dc uintptr, size int32, bitCount uint16) (uintptr, error) {
+	bi := bitmapInfo{}
+	bi.Header.Size = uint32(unsafe.Sizeof(bitmapInfoHeader{}))
+	bi.Header.Width = size
+	bi.Header.Height = -size // top-down
+	bi.Header.Planes = 1
+	bi.Header.BitCount = bitCount
+	bi.Header.Compression = BI_RGB
+
+	var bits uintptr
+	bmp, _, _ := procCreateDIBSection.Call(
+		dc,
+		uintptr(unsafe.Pointer(&bi)),
+		uintptr(DIB_RGB_COLORS),
+		uintptr(unsafe.Pointer(&bits)),
+		0,
+		0,
+	)
+	if bmp == 0 {
+		return 0, errors.New("CreateDIBSection failed")
+	}
+	return bmp, nil
+}
+
+func loadIcon(hInst windows.Handle, name uintptr) uintptr {
 	ret, _, _ := procLoadIconW.Call(uintptr(hInst), name)
-	return windows.Handle(ret)
+	return ret
 }
 
-func LoadCursor(hInst windows.Handle, name uintptr) windows.Handle {
+func loadCursor(hInst windows.Handle, name uintptr) uintptr {
 	ret, _, _ := procLoadCursorW.Call(uintptr(hInst), name)
-	return windows.Handle(ret)
+	return ret
 }
 
-func utf16FromString(s string) []uint16 {
-	u, _ := windows.UTF16FromString(s)
-	return u
+// copyUTF16 copies a NUL-terminated UTF-16 string into a fixed-size buffer.
+func copyUTF16(dst []uint16, s string) {
+	u, err := windows.UTF16FromString(s)
+	if err != nil {
+		return
+	}
+	n := len(u)
+	if n > len(dst) {
+		n = len(dst) - 1 // leave room for NUL
+	}
+	copy(dst, u[:n])
+	dst[n] = 0
 }

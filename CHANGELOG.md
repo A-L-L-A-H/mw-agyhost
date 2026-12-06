@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.0](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.1.0...v1.2.0) (2026-12-06)
+
+
+### Features
+
+* **tray:** wire actions and automate dev-to-main flow ([#11](https://github.com/A-L-L-A-H/mw-agyhost/issues/11)) ([8651ce2](https://github.com/A-L-L-A-H/mw-agyhost/commit/8651ce2db73b708100090e6c5596e90b45ee64f0))
+
+
+### Bug Fixes
+
+* **ci:** automate dev-to-main PR, merge, and release without approvals ([6df74db](https://github.com/A-L-L-A-H/mw-agyhost/commit/6df74db82cfda6b31bda41090e19d3d0e6bf8447))
+* **ci:** use gh api compare in promote-dev-to-main ([2a7511e](https://github.com/A-L-L-A-H/mw-agyhost/commit/2a7511e2576384e95b8236305b202a894572f79f))
+* **release:** backfill sanitize-only + fix allowlist injection ([b9e212f](https://github.com/A-L-L-A-H/mw-agyhost/commit/b9e212f6f8b0049c0a4de23c1ea3dea459436dad))
+* **release:** import canonical goreleaser config in backfill + tag allowlist ([50b9e13](https://github.com/A-L-L-A-H/mw-agyhost/commit/50b9e13fd51964e72a5852a49a45568642857430))
+
 ## [1.1.0](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.0.0...v1.1.0) (2026-12-06)
 
 

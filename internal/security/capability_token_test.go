@@ -1,6 +1,7 @@
 package security
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
@@ -228,6 +229,8 @@ func TestCapabilityTokenZeroCoverageFunctions(t *testing.T) {
 	}
 
 	// GetPinnedPublicKeys (0%) / GetApprovedPublicKeys (0%)
+	// Both getters return ApprovedPublicKeyList(), so comparing lengths
+	// asserts nothing. Assert the pinned key content instead.
 	pins := GetPinnedPublicKeys()
 	if len(pins) == 0 {
 		t.Fatal("GetPinnedPublicKeys should return non-empty")
@@ -236,8 +239,11 @@ func TestCapabilityTokenZeroCoverageFunctions(t *testing.T) {
 	if len(approved) == 0 {
 		t.Fatal("GetApprovedPublicKeys should return non-empty")
 	}
-	if len(pins) != len(approved) {
-		t.Fatal("Pinned and Approved key lists should have same length")
+	if !bytes.Equal(pins[0], pub) {
+		t.Fatal("GetPinnedPublicKeys should contain the pinned public key")
+	}
+	if !bytes.Equal(approved[0], pub) {
+		t.Fatal("GetApprovedPublicKeys should contain the pinned public key")
 	}
 
 	// normalizePinnedKey (23.1%) - test with different key formats

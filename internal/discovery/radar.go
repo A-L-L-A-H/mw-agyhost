@@ -129,6 +129,24 @@ const (
 	taskosHKCURunValue = "MoonWitnessPlanTaskOS"
 )
 
+// taskosReadOnlyEndpoints is the allowlist of TaskOS endpoints the radar may
+// probe. Nothing outside this list is called.
+var taskosReadOnlyEndpoints = []string{
+	"/healthz",
+	"/.well-known/mw-capabilities",
+	"/api/snapshot",
+	"/api/policy",
+	"/api/automation/status",
+	"/api/scheduler/status",
+	"/api/registry",
+	"/api/proofs",
+	"/api/graph",
+	"/api/impact",
+	"/api/reconciliation",
+	"/api/swarm",
+	"/api/mesh",
+}
+
 var allowList = map[int]string{
 	magpiePort:   "magpie",
 	taskosPort:   "taskos",
@@ -520,10 +538,41 @@ func handshakeTaskOS(info *ServiceInfo) {
 		if len(caps.Capabilities) > 0 {
 			info.Capabilities = caps.Capabilities
 		}
-		if len(caps.Endpoints) > 0 {
-			info.Endpoints = append(info.Endpoints, caps.Endpoints...)
+		for _, ep := range caps.Endpoints {
+			normalized := strings.TrimPrefix(strings.TrimSpace(ep), "GET ")
+			if taskosReadOnlyEndpoint(normalized) {
+				found := false
+				for _, existing := range info.Endpoints {
+					if existing == normalized || existing == "GET "+normalized {
+						found = true
+						break
+					}
+				}
+				if !found {
+					info.Endpoints = append(info.Endpoints, "GET "+normalized)
+				}
+			}
 		}
 	}
+}
+
+// taskosReadOnlyEndpoint filters the advertised TaskOS capability list down to
+// the read-only endpoints. Mutation endpoints are never advertised by the
+// radar and are never called.
+func taskosReadOnlyEndpoint(endpoint string) bool {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return false
+	}
+	for _, allowed := range taskosReadOnlyEndpoints {
+		if endpoint == allowed {
+			return true
+		}
+		if strings.EqualFold(endpoint, "GET "+allowed) {
+			return true
+		}
+	}
+	return false
 }
 
 // detectStartupEntries reads HKCU Run entries without mutating anything.
@@ -538,15 +587,19 @@ func detectStartupEntries() []StartupInfo {
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "HKEY_") {
+		if line == "" || strings.HasPrefix(line, "HKEY_") {
 			continue
 		}
-		parts := strings.SplitN(line, "    ", 3)
-		if len(parts) != 3 {
+		parts := strings.Fields(line)
+		if len(parts) < 3 {
 			continue
 		}
-		name := strings.TrimSpace(parts[1])
-		command := strings.TrimSpace(parts[2])
+		if !strings.HasPrefix(strings.ToUpper(parts[1]), "REG_") {
+			continue
+		}
+		name := parts[0]
+		command := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), name))
+		command = strings.TrimSpace(strings.TrimPrefix(command, parts[1]))
 		if name == "" || command == "" {
 			continue
 		}
@@ -584,6 +637,9 @@ func detectNonLoopbackBinding(port int) string {
 			continue
 		}
 		if !strings.HasPrefix(strings.ToUpper(fields[0]), "TCP") {
+			continue
+		}
+		if len(fields) < 4 || !strings.EqualFold(fields[3], "LISTENING") {
 			continue
 		}
 		local := fields[1]

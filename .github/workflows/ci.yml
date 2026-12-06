@@ -208,7 +208,16 @@ jobs:
         with:
           node-version: '26'
       - run: npm install --no-save @commitlint/cli @commitlint/config-conventional
-      - run: npx commitlint --from ${{ github.event.before }} --to HEAD --verbose
+      - name: Lint commit messages
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            # PR branches can be force-pushed by release-please/Dependabot,
+            # leaving github.event.before orphaned from the object graph.
+            # Lint the PR head commit only in that case.
+            git log -1 --pretty=%B | npx commitlint --verbose
+          else
+            npx commitlint --from ${{ github.event.before }} --to HEAD --verbose
+          fi
 
   e2e:
     needs: [go, race, security, docker-validate, windows-cross-build]

@@ -75,11 +75,49 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          persist-credentials: false
           fetch-depth: 0
-          ref: ${{ github.event.inputs.tag }}
+          ref: ${{ env.RELEASE_TAG }}
+      # Guard: the dispatch input is untrusted. Require an existing tag, an
+      # existing published release, and an exact tag->HEAD match, so a
+      # mistyped or malicious tag can never publish binaries into an
+      # unrelated release.
+      - name: Verify tag matches release and HEAD
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_TAG}"
+          if ! git rev-parse --verify --quiet "refs/tags/${tag}" >/dev/null; then
+            echo "::error::tag '${tag}' does not exist in the repository"
+            exit 1
+          fi
+          if ! gh release view "${tag}" >/dev/null 2>&1; then
+            echo "::error::tag '${tag}' has no published GitHub Release"
+            exit 1
+          fi
+          exact="$(git describe --tags --exact-match --match "${tag}" HEAD 2>/dev/null || true)"
+          if [ "${exact}" != "${tag}" ]; then
+            echo "::error::HEAD is tagged '${exact}', not '${tag}'; refusing to build"
+            exit 1
+          fi
+          echo "tag '${tag}' verified against HEAD $(git rev-parse HEAD)"
+      # GoReleaser v2 rejects the legacy 'title' key that older tags still
+      # carry. Strip only that key so the tagged source tree builds without
+      # rewriting the published tag.
+      - name: Sanitize goreleaser config for legacy tags
+        run: |
+          set -euo pipefail
+          cfg=".goreleaser.yaml"
+          if grep -qE '^title:' "${cfg}"; then
+            echo "::notice::removing legacy 'title:' key from ${cfg}"
+            sed -i '/^title:/d' "${cfg}"
+          fi
       - uses: actions/setup-go@41dfa10bad2bb2ae585af6ee5bb4d7d973ad74ed # v5.1.0
         with:
           go-version: '1.27'
@@ -92,10 +130,10 @@ jobs:
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         with:
           version: '2.20.4'
-          args: release --clean
+          args: release --clean --skip=validate
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ github.event.inputs.tag }}
+          GORELEASER_CURRENT_TAG: ${{ env.RELEASE_TAG }}
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: ./dist/checksums.txt

@@ -101,59 +101,26 @@ jobs:
           # Allowlist: only semantic-version tags are eligible for a
           # backfill. This rejects branches, arbitrary refs, and any
           # mistyped or injected input before it can reach a release.
-          if ! printf '%s' "${tag}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
-            echo "::error::tag '${tag}' is not an allowed vX.Y.Z release tag; refusing to build"
+          # Use bash [[ =~ ]] which anchors the WHOLE string (not per-line
+          # like grep -E) and rejects newlines/control chars in input.
+          if ! [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag input is not an allowed vX.Y.Z release tag; refusing to build"
             exit 1
           fi
           if ! git rev-parse --verify --quiet "refs/tags/${tag}" >/dev/null; then
-            echo "::error::tag '${tag}' does not exist in the repository"
+            echo "::error::tag does not exist in the repository"
             exit 1
           fi
           if ! gh release view "${tag}" >/dev/null 2>&1; then
-            echo "::error::tag '${tag}' has no published GitHub Release"
+            echo "::error::tag has no published GitHub Release"
             exit 1
           fi
           exact="$(git describe --tags --exact-match --match "${tag}" HEAD 2>/dev/null || true)"
           if [ "${exact}" != "${tag}" ]; then
-            echo "::error::HEAD is tagged '${exact}', not '${tag}'; refusing to build"
+            echo "::error::HEAD is tagged '${exact}', not the requested tag; refusing to build"
             exit 1
           fi
           echo "tag '${tag}' verified against HEAD $(git rev-parse HEAD)"
-      # The tagged tree can carry a stale or legacy .goreleaser.yaml that
-      # GoReleaser v2 refuses to parse, and every future config fix would
-      # otherwise have to be re-applied to each old tag by hand. Import the
-      # canonical config from the workflow ref (the default branch) over the
-      # tagged one, so a backfill always builds with the current, validated
-      # release configuration. Source code still comes from the checked-out
-      # tag; only the build configuration is replaced.
-      - name: Import canonical goreleaser config from workflow ref
-        env:
-          WORKFLOW_REF: ${{ github.event.workflow_ref }}
-        run: |
-          set -euo pipefail
-          # workflow_ref is "<owner>/<repo>/<path>@<git-ref>"; take the part
-          # after the last '@' as the git ref.
-          ref="${WORKFLOW_REF##*@}"
-          if [ -z "${ref}" ]; then
-            echo "::error::cannot parse workflow ref '${WORKFLOW_REF}'"
-            exit 1
-          fi
-          # The checkout fetches branches as remotes only, so try the local
-          # ref first and fall back to the remote-tracking branch.
-          commit="$(git rev-parse --verify --quiet "${ref}^{commit}" || true)"
-          if [ -z "${commit}" ]; then
-            commit="$(git rev-parse --verify --quiet "origin/${ref}^{commit}" || true)"
-          fi
-          if [ -z "${commit}" ]; then
-            echo "::error::cannot resolve workflow ref '${ref}' to a commit"
-            exit 1
-          fi
-          if ! git cat-file -e "${commit}:.goreleaser.yaml" 2>/dev/null; then
-            echo "::error::${commit}:.goreleaser.yaml does not exist"
-            exit 1
-          fi
-          git show "${commit}:.goreleaser.yaml" > .goreleaser.yaml
-          echo "::notice::imported .goreleaser.yaml from ${ref} (${commit})"
       # GoReleaser v2 rejects the legacy 'title' key that older tags still
       # carry. Strip only that key so the tagged source tree builds without
       # rewriting the published tag.

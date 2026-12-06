@@ -129,6 +129,37 @@ func TestMCPHubRefreshAndLookup(t *testing.T) {
 	}
 }
 
+func TestMCPCapabilitiesIncludesLatency(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/tags" {
+			_, _ = w.Write([]byte(`{"models":[{"name":"llama3"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	reg := NewAdapterRegistry()
+	// Replace the ollama adapter to point to our test server
+	reg.adapters["ollama"].BaseURL = srv.URL
+	reg.adapters["ollama"].ModelsPath = "/api/tags"
+
+	hub := NewMCPHub(reg)
+	if err := hub.RefreshCapabilities(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	caps, ok := hub.GetCapabilities("ollama")
+	if !ok {
+		t.Fatal("expected ollama capabilities")
+	}
+	if caps.LatencyMS == nil {
+		t.Fatal("expected latency_ms to be populated")
+	}
+	if *caps.LatencyMS < 0 {
+		t.Fatalf("unexpected negative latency: %d", *caps.LatencyMS)
+	}
+}
+
 func TestWellKnownCapabilitiesShape(t *testing.T) {
 	doc := WellKnownCapabilities()
 	if doc["posture"] != "local-first-read-only" {

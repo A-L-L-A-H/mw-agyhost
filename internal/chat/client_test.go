@@ -231,6 +231,35 @@ func TestParseProposalRejectsUnbalancedAndEmpty(t *testing.T) {
 	}
 }
 
+func TestChatStreamWithModelOverridesProviderDefault(t *testing.T) {
+	var seenModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		seenModel = body.Model
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	c := NewClient(ProviderConfig{Name: "test", BaseURL: srv.URL, Model: "default-m"})
+	var text string
+	for ch := range c.ChatStreamWithModel(context.Background(), []Message{{Role: "user", Content: "hi"}}, "chosen-m") {
+		text += ch.Content
+	}
+	if seenModel != "chosen-m" {
+		t.Fatalf("expected chosen-m, got %q", seenModel)
+	}
+	if text != "ok" {
+		t.Fatalf("expected ok, got %q", text)
+	}
+}
+
 func FuzzChatProposalParse(f *testing.F) {
 	f.Add(`Here is my proposal {"capability":"host.status","args":{"x":1},"reason":"check"}`)
 	f.Add(`{"capability":"shell.exec","args":{"command":"echo hi"}}`)

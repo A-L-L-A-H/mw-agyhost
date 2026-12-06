@@ -146,6 +146,51 @@ jobs:
         with:
           subject-checksums: ./dist/checksums.txt
 
+  windows-installer:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_call') && needs.release-please.outputs.release_created == 'true'
+    needs: [release-please]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.release-please.outputs.tag_name }}
+      - uses: actions/setup-go@41dfa10bad2bb2ae585af6ee5bb4d7d973ad74ed # v5.1.0
+        with:
+          go-version: '1.27'
+          cache: true
+      - name: Build release binaries (amd64)
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          $ver = "${{ needs.release-please.outputs.tag_name }}".TrimStart('v')
+          New-Item -ItemType Directory -Force -Path dist\stage | Out-Null
+          foreach ($cmd in @('agy-host','agy-hostd','agy-hostctl','agy-host-elevated')) {
+            go build -trimpath -ldflags "-s -w -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Version=$ver -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Commit=${{ github.sha }} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.BuildTime=${{ github.event.repository.updated_at }}" -o "dist\stage\$cmd.exe" "./cmd/$cmd"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          (Get-FileHash dist\stage\*.exe -Algorithm SHA256) | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content dist\stage\checksums.txt
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Compile installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.release-please.outputs.tag_name }}".TrimStart('v')
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/DSourceDir=$((Get-Location).Path)\dist\stage" deploy\inno\agyhost.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload installer to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ver = "${{ needs.release-please.outputs.tag_name }}".TrimStart('v')
+          $tag = "${{ needs.release-please.outputs.tag_name }}"
+          $exe = "dist\mw-agyhost-setup-$ver-windows-amd64.exe"
+          gh release upload $tag $exe --clobber
+
   goreleaser-backfill:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04

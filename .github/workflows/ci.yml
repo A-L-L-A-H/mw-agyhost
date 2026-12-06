@@ -340,9 +340,42 @@ jobs:
           go build -p=1 -trimpath -ldflags="-s -w -buildid=" -o "${{ runner.temp }}/det/agy-hostd-det2" ./cmd/agy-hostd
           diff "${{ runner.temp }}/det/agy-hostd-det1" "${{ runner.temp }}/det/agy-hostd-det2" && echo "Reproducible build OK"
 
-  promote-dev-to-main:
+  windows-installer-validate:
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     needs: [go, race, security, docker-validate, windows-cross-build, commitlint, e2e, adversarial, accessibility, integration]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@41dfa10bad2bb2ae585af6ee5bb4d7d973ad74ed # v5.1.0
+        with:
+          go-version: '1.27'
+          cache: true
+      - name: Build stage binaries
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\stage | Out-Null
+          foreach ($cmd in @('agy-host','agy-hostd','agy-hostctl')) {
+            go build -trimpath -ldflags "-s -w -buildid=" -o "dist\stage\$cmd.exe" "./cmd/$cmd"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          (Get-FileHash dist\stage\*.exe -Algorithm SHA256) | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content dist\stage\checksums.txt
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Compile installer (validation only, not published)
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=0.0.0-ci" "/DSourceDir=$((Get-Location).Path)\dist\stage" deploy\inno\agyhost.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  promote-dev-to-main:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: [go, race, security, docker-validate, windows-cross-build, commitlint, e2e, adversarial, accessibility, integration, windows-installer-validate]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -409,7 +442,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-    needs: [promote-dev-to-main]
+    needs: [promote-dev-to-main, windows-installer-validate]
     uses: ./.github/workflows/release.yml
     permissions:
       contents: write

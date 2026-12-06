@@ -1,5 +1,5 @@
 version: 2
-name: mw-agyhost
+project_name: mw-agyhost
 release:
   github:
     owner: A-L-L-A-H

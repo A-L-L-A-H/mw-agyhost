@@ -5,6 +5,9 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'CHANGELOG.md'
+      - '.release-please-manifest.json'
 
 permissions:
   contents: read
@@ -209,14 +212,24 @@ jobs:
           node-version: '26'
       - run: npm install --no-save @commitlint/cli @commitlint/config-conventional
       - name: Lint commit messages
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             # PR branches can be force-pushed by release-please/Dependabot,
             # leaving github.event.before orphaned from the object graph.
             # Lint the PR head commit only in that case.
             git log -1 --pretty=%B | npx commitlint --verbose
+          elif [ -n "${PUSH_BEFORE}" ] \
+            && [ "${PUSH_BEFORE}" != "0000000000000000000000000000000000000000" ] \
+            && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null \
+            && git merge-base --is-ancestor "${PUSH_BEFORE}" HEAD 2>/dev/null; then
+            npx commitlint --from "${PUSH_BEFORE}" --to HEAD --verbose
+          elif git rev-parse --verify --quiet origin/main >/dev/null \
+            && [ -n "$(git rev-list origin/main..HEAD)" ]; then
+            npx commitlint --from origin/main --to HEAD --verbose
           else
-            npx commitlint --from ${{ github.event.before }} --to HEAD --verbose
+            git log -1 --pretty=%B | npx commitlint --verbose
           fi
 
   e2e:
@@ -326,3 +339,81 @@ jobs:
           go build -p=1 -trimpath -ldflags="-s -w -buildid=" -o "${{ runner.temp }}/det/agy-hostd-det1" ./cmd/agy-hostd
           go build -p=1 -trimpath -ldflags="-s -w -buildid=" -o "${{ runner.temp }}/det/agy-hostd-det2" ./cmd/agy-hostd
           diff "${{ runner.temp }}/det/agy-hostd-det1" "${{ runner.temp }}/det/agy-hostd-det2" && echo "Reproducible build OK"
+
+  promote-dev-to-main:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: [go, race, security, docker-validate, windows-cross-build, commitlint, e2e, adversarial, accessibility, integration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: cd-promote-main
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      promoted: ${{ steps.promote.outputs.promoted }}
+    steps:
+      - name: Auto PR and merge dev into main
+        id: promote
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ahead="$(gh api "repos/${GH_REPO}/compare/main...dev" --jq '.ahead_by')"
+          if [ "${ahead}" -eq 0 ]; then
+            echo "dev is already up to date with main"
+            echo "promoted=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          pr="$(gh pr list --state open --base main --head dev --json number --jq '.[0].number // empty')"
+          if [ -z "${pr}" ]; then
+            if [ "${ahead}" -eq 1 ]; then
+              title="$(gh api "repos/${GH_REPO}/compare/main...dev" --jq '.commits[-1].commit.message' | head -n 1)"
+            else
+              title="chore(dev): promote dev to main"
+            fi
+            url="$(gh pr create --base main --head dev --title "${title}" --body "Automated promotion from dev to main after CI pass.")"
+            pr="${url##*/}"
+          fi
+
+          merged="false"
+          for attempt in 1 2 3 4 5 6; do
+            state="$(gh pr view "${pr}" --json state --jq '.state')"
+            if [ "${state}" = "MERGED" ]; then
+              merged="true"
+              break
+            fi
+            mergeable="$(gh pr view "${pr}" --json mergeable --jq '.mergeable // empty')"
+            if [ "${mergeable}" = "CONFLICTING" ]; then
+              echo "::error::PR #${pr} has merge conflicts with main"
+              exit 1
+            fi
+            if gh pr merge "${pr}" --merge; then
+              merged="true"
+              break
+            fi
+            echo "Waiting for PR #${pr} merge readiness (attempt ${attempt}/6)..."
+            sleep 5
+          done
+
+          if [ "${merged}" != "true" ]; then
+            echo "::error::Failed to merge PR #${pr} into main"
+            exit 1
+          fi
+
+          sleep 3
+          echo "promoted=true" >> "${GITHUB_OUTPUT}"
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: [promote-dev-to-main]
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+      attestations: write
+    secrets: inherit

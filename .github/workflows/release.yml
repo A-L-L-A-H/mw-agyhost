@@ -3,6 +3,7 @@ name: release
 on:
   push:
     branches: [main]
+  workflow_call:
   workflow_dispatch:
     inputs:
       tag:
@@ -12,31 +13,103 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
   id-token: write
   attestations: write
 
 jobs:
   release-please:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_call'
     runs-on: ubuntu-24.04
+    concurrency:
+      group: cd-release-main
+      cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: write
     outputs:
-      release_created: ${{ steps.release-please.outputs.release_created }}
-      tag_name: ${{ steps.release-please.outputs.tag_name }}
+      release_created: ${{ steps.resolve.outputs.release_created }}
+      tag_name: ${{ steps.resolve.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
-        id: release-please
+        id: rp_open
         with:
           release-type: simple
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Auto-merge open release-please PR
+        id: merge_rp
+        if: steps.rp_open.outputs.release_created != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          rel_pr="$(gh pr list --state open --base main --head release-please--branches--main --json number --jq '.[0].number // empty')"
+          if [ -z "${rel_pr}" ]; then
+            echo "merged=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          merged="false"
+          for attempt in 1 2 3 4 5 6; do
+            state="$(gh pr view "${rel_pr}" --json state --jq '.state')"
+            if [ "${state}" = "MERGED" ]; then
+              merged="true"
+              break
+            fi
+            mergeable="$(gh pr view "${rel_pr}" --json mergeable --jq '.mergeable // empty')"
+            if [ "${mergeable}" = "CONFLICTING" ]; then
+              echo "::error::Release PR #${rel_pr} has merge conflicts with main"
+              exit 1
+            fi
+            if gh pr merge "${rel_pr}" --squash --delete-branch; then
+              merged="true"
+              break
+            fi
+            echo "Waiting for release PR #${rel_pr} merge readiness (attempt ${attempt}/6)..."
+            sleep 5
+          done
+
+          if [ "${merged}" != "true" ]; then
+            echo "::error::Failed to merge release PR #${rel_pr}"
+            exit 1
+          fi
+
+          sleep 5
+          echo "merged=true" >> "${GITHUB_OUTPUT}"
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
+        id: rp_tag
+        if: steps.merge_rp.outputs.merged == 'true'
+        with:
+          release-type: simple
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve release outputs
+        id: resolve
+        env:
+          OPEN_CREATED: ${{ steps.rp_open.outputs.release_created }}
+          OPEN_TAG: ${{ steps.rp_open.outputs.tag_name }}
+          TAG_CREATED: ${{ steps.rp_tag.outputs.release_created }}
+          TAG_TAG: ${{ steps.rp_tag.outputs.tag_name }}
+        run: |
+          if [ "${TAG_CREATED}" = "true" ] && [ -n "${TAG_TAG}" ]; then
+            echo "release_created=true" >> "${GITHUB_OUTPUT}"
+            echo "tag_name=${TAG_TAG}" >> "${GITHUB_OUTPUT}"
+          elif [ "${OPEN_CREATED}" = "true" ] && [ -n "${OPEN_TAG}" ]; then
+            echo "release_created=true" >> "${GITHUB_OUTPUT}"
+            echo "tag_name=${OPEN_TAG}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "release_created=false" >> "${GITHUB_OUTPUT}"
+            echo "tag_name=" >> "${GITHUB_OUTPUT}"
+          fi
 
   goreleaser:
-    if: github.event_name == 'push' && needs.release-please.outputs.release_created == 'true'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_call') && needs.release-please.outputs.release_created == 'true'
     needs: [release-please]
     runs-on: ubuntu-24.04
     permissions:

@@ -212,7 +212,7 @@ jobs:
 
   e2e:
     needs: [go, race, security, docker-validate, windows-cross-build]
-    runs-on: ubuntu-24.04
+    runs-on: windows-latest
     timeout-minutes: 15
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     steps:
@@ -223,11 +223,18 @@ jobs:
         with:
           go-version: '1.27'
           cache: true
+      - name: Build agy-hostctl
+        env:
+          GOMAXPROCS: '1'
+          CGO_ENABLED: '0'
+        run: go build -p=1 -o "${{ runner.temp }}/bin/agy-hostctl.exe" ./cmd/agy-hostctl
+      - name: Add agy-hostctl to PATH
+        run: Add-Item -Path "${{ runner.temp }}/bin" -ItemType Directory -Force | Out-Null; "${{ runner.temp }}/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Run e2e/doctor tests
         env:
           GOMAXPROCS: '1'
           CGO_ENABLED: '0'
-        run: go test -p=1 -count=1 ./tests/e2e/...
+        run: go test -p=1 -count=1 -tags=e2e_windows ./tests/e2e/...
 
   adversarial:
     needs: [go]
@@ -284,7 +291,7 @@ jobs:
         env:
           GOMAXPROCS: '1'
           CGO_ENABLED: '0'
-        run: go test -p=1 -count=1 ./tests/integration/...
+        run: go test -p=1 -count=1 -tags=integration ./tests/integration/...
 
   determinism:
     needs: [go, race, security, docker-validate, windows-cross-build]
@@ -305,6 +312,7 @@ jobs:
           CGO_ENABLED: '0'
           SOURCE_DATE_EPOCH: '1700000000'
         run: |
-          go build -p=1 -trimpath -ldflags="-s -w -buildid=" -o agy-hostd-det1 ./cmd/agy-hostd
-          go build -p=1 -trimpath -ldflags="-s -w -buildid=" -o agy-hostd-det2 ./cmd/agy-hostd
-          diff agy-hostd-det1 agy-hostd-det2 && echo "Reproducible build OK"
+          mkdir -p "${{ runner.temp }}/det"
+          go build -p=1 -trimpath -ldflags="-s -w -buildid=" -o "${{ runner.temp }}/det/agy-hostd-det1" ./cmd/agy-hostd
+          go build -p=1 -trimpath -ldflags="-s -w -buildid=" -o "${{ runner.temp }}/det/agy-hostd-det2" ./cmd/agy-hostd
+          diff "${{ runner.temp }}/det/agy-hostd-det1" "${{ runner.temp }}/det/agy-hostd-det2" && echo "Reproducible build OK"

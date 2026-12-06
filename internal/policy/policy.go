@@ -48,6 +48,7 @@ var registry = map[string]Action{
 	"discovery.list":           {Name: "discovery.list", Tier: Tier0SilentReadOnly},
 	"taskos.snapshot":          {Name: "taskos.snapshot", Tier: Tier0SilentReadOnly},
 	"report.generate":          {Name: "report.generate", Tier: Tier1NotifyAppState},
+	"kill-switch":              {Name: "kill-switch", Tier: Tier2ExplicitConfirm},
 	"taskos.observatory.start": {Name: "taskos.observatory.start", Tier: Tier2ExplicitConfirm},
 	"quarantine.restore":       {Name: "quarantine.restore", Tier: Tier2ExplicitConfirm},
 	"elevated.broker":          {Name: "elevated.broker", Tier: Tier3AdminTypedConfirm, RequiresAdmin: true},

@@ -4,8 +4,21 @@
 (function () {
   "use strict";
 
+  function csrfToken() {
+    const body = document.body;
+    if (!body) {
+      return "";
+    }
+    return body.getAttribute("data-csrf-token") || "";
+  }
+
   function csrfHeaders() {
-    return { "Content-Type": "application/json" };
+    const headers = { "Content-Type": "application/json" };
+    const token = csrfToken();
+    if (token) {
+      headers["X-CSRF-Token"] = token;
+    }
+    return headers;
   }
 
   async function getJSON(path) {
@@ -163,18 +176,305 @@
       });
   }
 
-  function initApprovals() {
-    const out = document.getElementById("approvals-output");
-    if (!out) {
+  // ---- Approvals decision UI -------------------------------------------------
+
+  function approvalField(label, value) {
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    dd.textContent = value === undefined || value === null || value === "" ? "—" : String(value);
+    dt.appendChild(dd);
+    return dt;
+  }
+
+  function renderApprovalCard(item, onDecision) {
+    const card = document.createElement("li");
+    card.className = "card approval-card";
+    card.setAttribute("role", "listitem");
+    card.setAttribute("data-request-id", item.id || "");
+
+    card.appendChild(textNode("h4", item.action || "approval"));
+
+    const badge = textNode("span", item.tier || "unknown tier", "status status-degraded");
+    badge.setAttribute("data-approval-tier", item.tier || "");
+    card.appendChild(badge);
+
+    const status = textNode("span", item.status || "pending", "status status-" + String(item.status || "pending"));
+    status.setAttribute("data-approval-status", item.status || "");
+    card.appendChild(status);
+
+    const facts = document.createElement("dl");
+    facts.className = "approval-facts";
+    facts.appendChild(approvalField("Plan", item.id || "—"));
+    facts.appendChild(approvalField("Requested state", item.active === undefined || item.active === null ? "—" : item.active ? "Engaged" : "Released"));
+    facts.appendChild(approvalField("Rollback ID", item.rollback_id || "—"));
+    facts.appendChild(approvalField("Plan hash", item.plan_hash || "—"));
+    facts.appendChild(approvalField("Expires", item.expires || "—"));
+    card.appendChild(facts);
+
+    const actions = document.createElement("div");
+    actions.className = "approval-actions";
+
+    const approve = document.createElement("button");
+    approve.type = "button";
+    approve.className = "approval-approve";
+    approve.textContent = "Approve";
+    approve.setAttribute("aria-label", "Approve " + (item.action || "approval"));
+
+    const defer = document.createElement("button");
+    defer.type = "button";
+    defer.className = "approval-defer";
+    defer.textContent = "Defer";
+    defer.setAttribute("aria-label", "Defer " + (item.action || "approval"));
+
+    const confirmLabel = document.createElement("label");
+    confirmLabel.className = "approval-confirm-label";
+    confirmLabel.htmlFor = "confirm-" + item.id;
+    confirmLabel.textContent = "Type CONFIRM";
+    const confirmInput = document.createElement("input");
+    confirmInput.type = "text";
+    confirmInput.id = "confirm-" + item.id;
+    confirmInput.className = "approval-confirm";
+    confirmInput.autocomplete = "off";
+    confirmInput.spellcheck = false;
+    confirmInput.setAttribute("aria-label", "Typed confirmation for " + (item.action || "approval"));
+
+    approve.addEventListener("click", function () {
+      const confirm = confirmInput.value.trim();
+      if (confirm !== "CONFIRM") {
+        setApprovalFeedback("Type CONFIRM to approve this request.", true);
+        confirmInput.focus();
+        return;
+      }
+      onDecision(item, "approve", confirm);
+    });
+    defer.addEventListener("click", function () {
+      onDecision(item, "defer", "");
+    });
+
+    actions.appendChild(approve);
+    actions.appendChild(defer);
+    actions.appendChild(confirmLabel);
+    actions.appendChild(confirmInput);
+    card.appendChild(actions);
+    return card;
+  }
+
+  function setApprovalFeedback(message, isError) {
+    const feedback = document.getElementById("approvals-feedback");
+    if (!feedback) {
       return;
     }
-    getJSON("/api/approvals")
-      .then(function (items) {
-        out.textContent = JSON.stringify(items, null, 2);
-      })
-      .catch(function (err) {
-        out.textContent = "Approvals unavailable: " + err.message;
+    feedback.textContent = message;
+    feedback.className = isError ? "error" : "muted";
+  }
+
+  function initApprovals() {
+    const list = document.getElementById("approvals-list");
+    if (!list) {
+      return;
+    }
+
+    async function refresh() {
+      try {
+        const items = (await getJSON("/api/approvals")) || [];
+        list.textContent = "";
+        const pending = items.filter(function (item) {
+          return item.status === "pending";
+        });
+        if (pending.length === 0) {
+          list.appendChild(textNode("li", "No pending approvals.", "muted"));
+          setApprovalFeedback("No pending approvals.", false);
+          return;
+        }
+        pending.forEach(function (item) {
+          list.appendChild(renderApprovalCard(item, decide));
+        });
+        setApprovalFeedback(pending.length + " pending approval(s).", false);
+      } catch (err) {
+        list.textContent = "";
+        list.appendChild(textNode("li", "Approvals unavailable: " + err.message, "error"));
+        setApprovalFeedback("Approvals unavailable: " + err.message, true);
+      }
+    }
+
+    async function decide(item, decision, confirm) {
+      setApprovalFeedback("Recording " + decision + " decision…", false);
+      try {
+        const res = await fetch("/api/approvals/decision", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: csrfHeaders(),
+          body: JSON.stringify({
+            decision: decision,
+            request_id: item.id,
+            nonce: item.nonce,
+            confirm: confirm,
+          }),
+        });
+        if (!res.ok) {
+          const body = await res.text();
+          throw new Error("HTTP " + res.status + " " + body.trim());
+        }
+        setApprovalFeedback("Decision recorded: " + decision + ".", false);
+        await refresh();
+      } catch (err) {
+        setApprovalFeedback("Decision failed: " + err.message, true);
+      }
+    }
+
+    refresh();
+  }
+
+  // ---- Settings kill-switch UI ----------------------------------------------
+
+  function setKillSwitchState(active) {
+    const state = document.getElementById("kill-switch-state");
+    const input = document.getElementById("kill-switch-input");
+    if (state) {
+      state.textContent = "Kill Switch: " + (active ? "Engaged" : "Released");
+      state.setAttribute("data-state", active ? "active" : "inactive");
+      state.className = "status status-" + (active ? "error" : "healthy");
+    }
+    if (input) {
+      input.checked = !!active;
+    }
+  }
+
+  function setKillSwitchFeedback(message, isError) {
+    const feedback = document.getElementById("kill-switch-feedback");
+    if (!feedback) {
+      return;
+    }
+    feedback.textContent = message;
+    feedback.className = isError ? "error" : "muted";
+  }
+
+  function initSettings() {
+    const form = document.getElementById("kill-switch-form");
+    const input = document.getElementById("kill-switch-input");
+    const approveButton = document.getElementById("kill-switch-approve");
+    const confirmInput = document.getElementById("kill-switch-confirm");
+    const confirmLabel = document.getElementById("kill-switch-confirm-label");
+    const approvalText = document.getElementById("kill-switch-approval");
+    if (!form || !input) {
+      return;
+    }
+
+    let pendingPlan = null;
+
+    function showPending(plan) {
+      pendingPlan = plan;
+      if (approvalText) {
+        approvalText.textContent = plan
+          ? "Plan " + plan.id + " requests " + (plan.active ? "engaging" : "releasing") + " the kill switch. Tier 2 — explicit confirmation required. Expires " + plan.expires + "."
+          : "No pending kill switch plan.";
+      }
+      if (approveButton && confirmInput && confirmLabel) {
+        approveButton.hidden = !plan;
+        confirmInput.hidden = !plan;
+        confirmLabel.hidden = !plan;
+        if (!plan) {
+          confirmInput.value = "";
+        }
+      }
+    }
+
+    async function refreshStatus() {
+      try {
+        const status = await getJSON("/api/status");
+        setKillSwitchState(!!status.kill_switch);
+      } catch (err) {
+        setKillSwitchFeedback("Could not read host status: " + err.message, true);
+      }
+      try {
+        const items = (await getJSON("/api/approvals")) || [];
+        const pending = items.find(function (item) {
+          return item.action === "kill-switch" && item.status === "pending";
+        });
+        showPending(pending || null);
+      } catch (err) {
+        showPending(null);
+      }
+    }
+
+    form.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      const submit = document.getElementById("kill-switch-submit");
+      if (submit) {
+        submit.disabled = true;
+      }
+      setKillSwitchFeedback("Requesting a typed kill-switch plan…", false);
+      try {
+        const res = await fetch("/api/settings/kill-switch/plan", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: csrfHeaders(),
+          body: JSON.stringify({ active: input.checked }),
+        });
+        const body = await res.json().catch(function () {
+          return {};
+        });
+        if (!res.ok) {
+          throw new Error("HTTP " + res.status);
+        }
+        showPending(body);
+        setKillSwitchFeedback("Plan created. Type CONFIRM and approve to apply it.", false);
+      } catch (err) {
+        setKillSwitchFeedback("Could not create kill-switch plan: " + err.message, true);
+      } finally {
+        if (submit) {
+          submit.disabled = false;
+        }
+      }
+    });
+
+    if (approveButton) {
+      approveButton.addEventListener("click", async function () {
+        if (!pendingPlan) {
+          setKillSwitchFeedback("No pending kill-switch plan.", true);
+          return;
+        }
+        const confirm = confirmInput ? confirmInput.value.trim() : "";
+        if (confirm !== "CONFIRM") {
+          setKillSwitchFeedback("Type CONFIRM to approve this plan.", true);
+          if (confirmInput) {
+            confirmInput.focus();
+          }
+          return;
+        }
+        approveButton.disabled = true;
+        setKillSwitchFeedback("Applying approved kill-switch plan…", false);
+        try {
+          const res = await fetch("/api/settings/kill-switch", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: csrfHeaders(),
+            body: JSON.stringify({
+              active: pendingPlan.active,
+              request_id: pendingPlan.id,
+              nonce: pendingPlan.nonce,
+              confirm: confirm,
+            }),
+          });
+          const body = await res.json().catch(function () {
+            return {};
+          });
+          if (!res.ok) {
+            throw new Error("HTTP " + res.status);
+          }
+          setKillSwitchState(!!body.kill_switch);
+          setKillSwitchFeedback("Kill switch " + (body.kill_switch ? "engaged" : "released") + ".", false);
+          showPending(null);
+        } catch (err) {
+          setKillSwitchFeedback("Kill switch change failed: " + err.message, true);
+        } finally {
+          approveButton.disabled = false;
+        }
       });
+    }
+
+    refreshStatus();
   }
 
   function initMesh() {
@@ -190,6 +490,7 @@
     initIntegrations();
     initReport();
     initApprovals();
+    initSettings();
     initMesh();
   });
 })();

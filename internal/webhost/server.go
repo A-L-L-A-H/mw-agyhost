@@ -3,7 +3,8 @@ package webhost
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/subtle"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +24,6 @@ import (
 	"github.com/A-L-L-A-H/mw-agyhost/internal/chat"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/discovery"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/integrations"
-	"github.com/A-L-L-A-H/mw-agyhost/internal/policy"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/report"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/security"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/taskos"
@@ -68,19 +69,21 @@ type KillSwitchDaemon interface {
 }
 
 type Server struct {
-	addr           string
-	token          string
-	chat           *chat.Client
-	radar          *discovery.Radar
-	taskos         *taskos.Client
-	approvals      *approvals.Manager
-	dataDir        string
-	approvalMu     sync.Mutex
-	daemon         KillSwitchDaemon
-	approvalReplay *security.ReplayStore
-	http           *http.Server
-	ln             net.Listener
-	integrations   *integrations.MCPHub
+	addr            string
+	token           string
+	csrfToken       string
+	chat            *chat.Client
+	radar           *discovery.Radar
+	taskos          *taskos.Client
+	approvals       *approvals.Manager
+	dataDir         string
+	approvalMu      sync.Mutex
+	daemon          KillSwitchDaemon
+	approvalReplay  *security.ReplayStore
+	replayAvailable bool
+	http            *http.Server
+	ln              net.Listener
+	integrations    *integrations.MCPHub
 }
 
 // New keeps the original five-argument constructor. The optional sixth
@@ -93,22 +96,59 @@ func New(chatClient *chat.Client, radar *discovery.Radar, taskosClient *taskos.C
 	if len(daemon) > 0 && daemon[0] != nil {
 		daemonMutator = daemon[0]
 	}
-	return &Server{
-		token:          fmt.Sprintf("%d", time.Now().UnixNano()),
-		chat:           chatClient,
-		radar:          radar,
-		taskos:         taskosClient,
-		approvals:      approvalMgr,
-		dataDir:        dataDir,
-		daemon:         daemonMutator,
-		approvalReplay: security.NewReplayStore(security.MaxTokenLifetime),
-		integrations:   integrations.NewMCPHub(integrations.NewAdapterRegistry()),
+	// Generate 32-byte random session token. Fail closed on CSPRNG failure:
+	// an empty token can never satisfy the exact-cookie check.
+	token := make([]byte, 32)
+	_, tokenErr := rand.Read(token)
+	// Generate the CSRF token used by every state-changing endpoint.
+	csrf := make([]byte, 32)
+	_, csrfErr := rand.Read(csrf)
+
+	s := &Server{
+		chat:         chatClient,
+		radar:        radar,
+		taskos:       taskosClient,
+		approvals:    approvalMgr,
+		dataDir:      dataDir,
+		daemon:       daemonMutator,
+		integrations: integrations.NewMCPHub(integrations.NewAdapterRegistry()),
 	}
+	if tokenErr != nil {
+		// CSPRNG failure: the session cookie can never match, so every
+		// authenticated route fails closed.
+		s.token = ""
+	} else {
+		s.token = base64.RawURLEncoding.EncodeToString(token)
+	}
+	if csrfErr != nil {
+		s.csrfToken = ""
+	} else {
+		s.csrfToken = base64.RawURLEncoding.EncodeToString(csrf)
+	}
+
+	// The durable replay store lives under <dataDir>/state/replay.json so that
+	// consumed nonces survive a process restart. Without a configured data
+	// directory there is no safe durable location: the kill-switch endpoint
+	// must be unavailable rather than writing a security-relevant nonce file
+	// relative to the process working directory.
+	if strings.TrimSpace(dataDir) == "" {
+		s.replayAvailable = false
+		return s
+	}
+	s.replayAvailable = true
+	s.approvalReplay = security.NewReplayStore(filepath.Join(dataDir, "state", "replay.json"))
+	return s
 }
 
 // ServeHTTP implements http.Handler so tests (and callers) can drive the
 // server through httptest.NewRecorder without needing the unexported handler.
+// If Start() was never called there is no bound listener or handler chain, so
+// the request fails closed with 503 instead of dereferencing a nil server.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s == nil || s.http == nil || s.http.Handler == nil {
+		http.Error(w, "server not started", http.StatusServiceUnavailable)
+		return
+	}
 	s.http.Handler.ServeHTTP(w, r)
 }
 
@@ -129,12 +169,15 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/mesh", s.handlePage)
 	mux.HandleFunc("/assets/", s.handleAsset)
 	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/csrf", s.handleCSRF)
 	mux.HandleFunc("/api/discovery", s.handleDiscovery)
 	mux.HandleFunc("/api/taskos", s.handleTaskOS)
 	mux.HandleFunc("/api/chat", s.handleChat)
 	mux.HandleFunc("/api/approvals", s.handleApprovals)
+	mux.HandleFunc("/api/approvals/decision", s.handleApprovalDecision)
 	mux.HandleFunc("/api/report", s.handleReport)
 	mux.HandleFunc("/api/settings/kill-switch", s.handleKillSwitch)
+	mux.HandleFunc("/api/settings/kill-switch/plan", s.handleKillSwitchPlan)
 	mux.HandleFunc("/api/integrations", s.handleIntegrations)
 	mux.HandleFunc("/api/integrations/capabilities", s.handleIntegrationCapabilities)
 	mux.HandleFunc("/api/integrations/refresh", s.handleIntegrationRefresh)
@@ -350,10 +393,12 @@ func (s *Server) renderPage(w http.ResponseWriter, path string) {
 		http.Error(w, "page unavailable", http.StatusInternalServerError)
 		return
 	}
+	page := strings.ReplaceAll(string(body), csrfPlaceholder, s.csrfToken)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
-	_, _ = w.Write(body)
+	_, _ = w.Write([]byte(page))
 }
 
 // handleAsset serves the embedded CSS/JS assets. Only files under assets/ are
@@ -419,6 +464,14 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.sameOriginRequest(r) {
+		http.Error(w, "cross-site mutation rejected", http.StatusForbidden)
+		return
+	}
+	if !s.csrfValid(r) {
+		http.Error(w, "csrf token required", http.StatusForbidden)
+		return
+	}
 	var req chatRequest
 	if err := strictJSONDecode(r.Body, &req, 4<<20); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -451,12 +504,59 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// approvalView is the sanitized, UI-facing projection of an approval request.
+// It intentionally omits signatures, public keys, evidence blobs, and any
+// other internal proof material.
+type approvalView struct {
+	ID        string    `json:"id"`
+	Action    string    `json:"action"`
+	Tier      string    `json:"tier"`
+	Status    string    `json:"status"`
+	Created   time.Time `json:"created"`
+	Expires   time.Time `json:"expires"`
+	Nonce     string    `json:"nonce"`
+	PlanHash  string    `json:"plan_hash"`
+	Rollback  string    `json:"rollback_id"`
+	Active    *bool     `json:"active,omitempty"`
+	Confirmed bool      `json:"confirmed"`
+	Approved  bool      `json:"approved"`
+}
+
+func approvalViewFor(req *approvals.Request) approvalView {
+	if req == nil {
+		return approvalView{}
+	}
+	view := approvalView{
+		ID:        req.ID,
+		Action:    req.Action,
+		Tier:      req.Tier.String(),
+		Status:    req.Status,
+		Created:   req.Created,
+		Expires:   req.Expires,
+		Nonce:     req.Nonce,
+		PlanHash:  req.PlanHash,
+		Rollback:  req.Identity,
+		Confirmed: req.Confirmed,
+		Approved:  req.Status == "approved",
+	}
+	if req.KillSwitch != nil {
+		active := req.KillSwitch.Active
+		view.Active = &active
+	}
+	return view
+}
+
 func (s *Server) handleApprovals(w http.ResponseWriter, r *http.Request) {
 	if s.approvals == nil {
 		writeJSON(w, []any{})
 		return
 	}
-	writeJSON(w, s.approvals.List())
+	requests := s.approvals.List()
+	views := make([]approvalView, 0, len(requests))
+	for i := range requests {
+		views = append(views, approvalViewFor(&requests[i]))
+	}
+	writeJSON(w, views)
 }
 
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
@@ -478,285 +578,280 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-// killSwitchRequest is deliberately exact: active must be a boolean and the
-// only evidence field is approval_evidence. Unknown top-level or nested fields
-// are rejected by strictJSONDecode.
+// killSwitchRequest is deliberately exact. The wire shape is exactly
+// {active, request_id, nonce, confirm}: the caller can never supply plan
+// bytes, hashes, signatures, or validity booleans as proof.
 type killSwitchRequest struct {
-	Active           *bool                       `json:"active"`
-	ApprovalEvidence *killSwitchApprovalEvidence `json:"approval_evidence"`
+	Active    *bool  `json:"active"`
+	RequestID string `json:"request_id"`
+	Nonce     string `json:"nonce"`
+	Confirm   string `json:"confirm"`
 }
 
-// killSwitchApprovalEvidence carries the policy.Approval evidence signals plus
-// the security.ApprovalEvidence signature fields in a strictly decoded form.
-type killSwitchApprovalEvidence struct {
-	Approved             *bool           `json:"approved,omitempty"`
-	Admin                *bool           `json:"admin,omitempty"`
-	TypedConfirm         string          `json:"typed_confirm,omitempty"`
-	At                   string          `json:"at,omitempty"`
-	ExplicitConfirmation *bool           `json:"explicit_confirmation,omitempty"`
-	ExplicitConfirm      *bool           `json:"explicit_confirm,omitempty"`
-	Confirmed            *bool           `json:"confirmed,omitempty"`
-	PlanValid            *bool           `json:"plan_valid,omitempty"`
-	SignatureValid       *bool           `json:"signature_valid,omitempty"`
-	PlanExpired          bool            `json:"plan_expired,omitempty"`
-	SignedPlan           json.RawMessage `json:"signed_plan,omitempty"`
-	PlanSigned           json.RawMessage `json:"plan_signed,omitempty"`
-	Signed               json.RawMessage `json:"signed,omitempty"`
-	Plan                 json.RawMessage `json:"plan,omitempty"`
-	PlanData             json.RawMessage `json:"plan_data,omitempty"`
-	PlanSignature        string          `json:"plan_signature,omitempty"`
-	Signature            string          `json:"signature,omitempty"`
-	PlanHash             string          `json:"plan_hash,omitempty"`
-	ApprovedBy           string          `json:"approved_by,omitempty"`
-	PublicKey            string          `json:"public_key,omitempty"`
-	ApprovedAt           string          `json:"approved_at,omitempty"`
-	ExpiresAt            string          `json:"expires_at,omitempty"`
-	Nonce                string          `json:"nonce,omitempty"`
-	Timestamp            string          `json:"timestamp,omitempty"`
-	Paths                []string        `json:"paths,omitempty"`
-	Wildcard             bool            `json:"wildcard,omitempty"`
-	Reparse              bool            `json:"reparse,omitempty"`
-	CloudSync            bool            `json:"cloud_sync,omitempty"`
+// killSwitchPlanRequest creates a typed, canonical kill-switch plan owned by
+// the approvals Manager. The client only chooses the desired state.
+type killSwitchPlanRequest struct {
+	Active *bool `json:"active"`
 }
 
-func (s *Server) handleKillSwitch(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
+// approvalDecisionRequest records an explicit approve/defer decision for a
+// pending approval request.
+type approvalDecisionRequest struct {
+	Decision  string `json:"decision"`
+	RequestID string `json:"request_id"`
+	Nonce     string `json:"nonce"`
+	Confirm   string `json:"confirm"`
+}
+
+// csrfHeader is the custom header the browser must echo with every mutation.
+const csrfHeader = "X-CSRF-Token"
+
+// csrfValid reports whether the request carries the exact CSRF token issued
+// by this server. Comparison is constant-time and the token is never accepted
+// from a query parameter or cookie.
+func (s *Server) csrfValid(r *http.Request) bool {
+	if s == nil || r == nil || s.csrfToken == "" {
+		return false
+	}
+	provided := strings.TrimSpace(r.Header.Get(csrfHeader))
+	if provided == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(s.csrfToken)) == 1
+}
+
+// csrfPlaceholder is substituted with the per-process CSRF token when a page
+// is rendered. Pages are static embedded files; the token is issued only to
+// same-origin visitors of this loopback server.
+const csrfPlaceholder = "__AGY_CSRF_TOKEN__"
+
+// handleCSRF issues the same-origin CSRF token used by mutation endpoints.
+// The token is also embedded into rendered pages via the csrfPlaceholder.
+func (s *Server) handleCSRF(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if !s.allowedHost(r.Host) {
+		http.Error(w, "host not allowed", http.StatusForbidden)
+		return
+	}
+	if fetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); fetchSite != "" {
+		if !strings.EqualFold(fetchSite, "same-origin") && !strings.EqualFold(fetchSite, "none") {
+			http.Error(w, "cross-site request rejected", http.StatusForbidden)
+			return
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, map[string]any{"csrf_token": s.csrfToken})
+}
+
+func (s *Server) handleKillSwitchPlan(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	if !s.sameOriginRequest(r) {
-		http.Error(w, "cross-site mutation rejected", http.StatusForbidden)
+		writeJSONError(w, "cross-site mutation rejected", http.StatusForbidden)
+		return
+	}
+	if !s.csrfValid(r) {
+		writeJSONError(w, "csrf token required", http.StatusForbidden)
 		return
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || !strings.EqualFold(mediaType, "application/json") {
-		http.Error(w, "content-type must be application/json", http.StatusUnsupportedMediaType)
+		writeJSONError(w, "content-type must be application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	var req killSwitchPlanRequest
+	if err := strictJSONDecode(r.Body, &req, 1<<20); err != nil {
+		writeJSONError(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if req.Active == nil {
+		writeJSONError(w, "active bool required", http.StatusBadRequest)
+		return
+	}
+	if s.approvals == nil {
+		writeJSONError(w, "approval manager unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	planReq, err := s.approvals.RequestKillSwitch(*req.Active)
+	if err != nil {
+		writeJSONError(w, "could not create kill-switch plan", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, approvalViewFor(planReq))
+}
+
+// handleApprovalDecision approves or defers a pending approval request. The
+// kill-switch action is applied through /api/settings/kill-switch so that the
+// daemon-owned persistence path stays in one place.
+func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.sameOriginRequest(r) {
+		writeJSONError(w, "cross-site mutation rejected", http.StatusForbidden)
+		return
+	}
+	if !s.csrfValid(r) {
+		writeJSONError(w, "csrf token required", http.StatusForbidden)
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || !strings.EqualFold(mediaType, "application/json") {
+		writeJSONError(w, "content-type must be application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	var req approvalDecisionRequest
+	if err := strictJSONDecode(r.Body, &req, 1<<20); err != nil {
+		writeJSONError(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if s.approvals == nil {
+		writeJSONError(w, "approval manager unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	decision := strings.ToLower(strings.TrimSpace(req.Decision))
+	switch decision {
+	case "defer":
+		if err := s.approvals.Deny(req.RequestID, req.Nonce); err != nil {
+			writeJSONError(w, "defer failed: "+err.Error(), http.StatusForbidden)
+			return
+		}
+		writeJSON(w, map[string]any{"status": "deferred", "request_id": req.RequestID})
+	case "approve":
+		if req.RequestID == "" || req.Nonce == "" {
+			writeJSONError(w, "request_id and nonce required", http.StatusBadRequest)
+			return
+		}
+		pending := s.findApproval(req.RequestID)
+		if pending == nil {
+			writeJSONError(w, "unknown request", http.StatusNotFound)
+			return
+		}
+		if pending.Action == "kill-switch" {
+			writeJSONError(w, "use the kill-switch endpoint to apply a kill-switch decision", http.StatusBadRequest)
+			return
+		}
+		confirm := strings.TrimSpace(req.Confirm)
+		if confirm == "" {
+			confirm = "EXPLICIT_CONFIRM"
+		}
+		if _, err := s.approvals.ApproveRequest(req.RequestID, req.Nonce, confirm, false); err != nil {
+			writeJSONError(w, "approval failed: "+err.Error(), http.StatusForbidden)
+			return
+		}
+		writeJSON(w, map[string]any{"status": "approved", "request_id": req.RequestID})
+	default:
+		writeJSONError(w, "decision must be approve or defer", http.StatusBadRequest)
+		return
+	}
+}
+
+func (s *Server) findApproval(id string) *approvals.Request {
+	if s.approvals == nil {
+		return nil
+	}
+	for _, item := range s.approvals.List() {
+		if item.ID == id {
+			copied := item
+			return &copied
+		}
+	}
+	return nil
+}
+
+func (s *Server) handleKillSwitch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.sameOriginRequest(r) {
+		writeJSONError(w, "cross-site mutation rejected", http.StatusForbidden)
+		return
+	}
+	if !s.csrfValid(r) {
+		writeJSONError(w, "csrf token required", http.StatusForbidden)
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || !strings.EqualFold(mediaType, "application/json") {
+		writeJSONError(w, "content-type must be application/json", http.StatusUnsupportedMediaType)
 		return
 	}
 
 	var req killSwitchRequest
 	if err := strictJSONDecode(r.Body, &req, 1<<20); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+		writeJSONError(w, "bad request", http.StatusBadRequest)
 		return
 	}
 	if req.Active == nil {
-		http.Error(w, "active bool required", http.StatusBadRequest)
+		writeJSONError(w, "active bool required", http.StatusBadRequest)
+		return
+	}
+	if req.RequestID == "" || req.Nonce == "" || strings.TrimSpace(req.Confirm) == "" {
+		writeJSONError(w, "request_id, nonce and confirm required", http.StatusBadRequest)
 		return
 	}
 	if s.daemon == nil {
-		http.Error(w, "daemon kill-switch unavailable", http.StatusServiceUnavailable)
+		writeJSONError(w, "daemon kill-switch unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	if s.approvals == nil {
+		writeJSONError(w, "approval manager unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !s.replayAvailable || s.approvalReplay == nil {
+		writeJSONError(w, "approval replay store unavailable: data directory is not configured", http.StatusServiceUnavailable)
+		return
+	}
+
 	active := *req.Active
-	if err := s.validateKillSwitchEvidence(active, req.ApprovalEvidence); err != nil {
-		http.Error(w, "invalid or missing approval evidence", http.StatusForbidden)
-		return
-	}
 
 	s.approvalMu.Lock()
 	defer s.approvalMu.Unlock()
 
-	if err := s.approvalReplay.CheckAndMark(req.ApprovalEvidence.Nonce, time.Now().UTC().Add(security.MaxTokenLifetime)); err != nil {
-		http.Error(w, "approval nonce replay or invalid", http.StatusForbidden)
+	// The Manager owns the approval decision: it validates the pending typed
+	// plan, the canonical plan hash, the nonce, the requested state, and the
+	// typed confirmation, then consumes the request exactly once.
+	if err := s.approvals.ApproveKillSwitch(req.RequestID, req.Nonce, active, req.Confirm); err != nil {
+		writeJSONError(w, "approval rejected: "+err.Error(), http.StatusForbidden)
+		return
+	}
+
+	// The durable replay record is committed BEFORE the daemon mutation and is
+	// never removed afterwards: an uncertain apply must fail closed and
+	// require a fresh approval.
+	expiry := time.Now().UTC().Add(security.MaxTokenLifetime)
+	if err := s.approvalReplay.CheckAndMark(req.Nonce, expiry); err != nil {
+		// A genuine nonce replay is a client error (403). Any other failure —
+		// unreadable, corrupt, or unpersistable replay state — means the nonce
+		// history is unknown, so the mutation must fail closed with 5xx.
+		if security.IsReplay(err) {
+			writeJSONError(w, "approval nonce replay", http.StatusForbidden)
+		} else {
+			writeJSONError(w, "approval replay store unavailable", http.StatusInternalServerError)
+		}
 		return
 	}
 
 	if err := s.daemon.SetKillSwitch(active); err != nil {
-		s.approvalReplay.Remove(req.ApprovalEvidence.Nonce)
-		http.Error(w, "daemon kill-switch persistence failed", http.StatusInternalServerError)
+		writeJSONError(w, "daemon kill-switch persistence failed", http.StatusInternalServerError)
 		return
 	}
 	if s.killSwitchActive() != active {
-		s.approvalReplay.Remove(req.ApprovalEvidence.Nonce)
-		http.Error(w, "daemon kill-switch state verification failed", http.StatusInternalServerError)
+		writeJSONError(w, "daemon kill-switch state verification failed", http.StatusInternalServerError)
 		return
 	}
 	if s.approvals != nil {
 		s.approvals.KillSwitch(active)
 	}
 
-	writeJSON(w, map[string]any{"kill_switch": s.killSwitchActive()})
-}
-
-func validateKillSwitchEvidence(ev *killSwitchApprovalEvidence) error {
-	if ev == nil {
-		return fmt.Errorf("missing approval evidence")
-	}
-	if ev.Approved == nil || !*ev.Approved {
-		return fmt.Errorf("approval is missing or denied")
-	}
-
-	confirmed := ev.Confirmed != nil && *ev.Confirmed
-	if !confirmed {
-		confirmed = ev.ExplicitConfirm != nil && *ev.ExplicitConfirm
-	}
-	if !confirmed {
-		confirmed = ev.ExplicitConfirmation != nil && *ev.ExplicitConfirmation
-	}
-	if !confirmed {
-		return fmt.Errorf("explicit confirmation required")
-	}
-	if ev.PlanValid == nil || !*ev.PlanValid {
-		return fmt.Errorf("signed plan is invalid")
-	}
-	if ev.SignatureValid == nil || !*ev.SignatureValid {
-		return fmt.Errorf("signed plan signature is invalid")
-	}
-	if ev.PlanExpired {
-		return fmt.Errorf("signed plan expired")
-	}
-	if ev.Wildcard || ev.Reparse || ev.CloudSync {
-		return fmt.Errorf("unsafe kill-switch evidence")
-	}
-	if ev.PlanHash == "" || ev.Signature == "" || ev.PublicKey == "" || ev.ApprovedBy == "" || ev.ApprovedAt == "" || ev.Nonce == "" || ev.Timestamp == "" {
-		return fmt.Errorf("incomplete signed approval evidence")
-	}
-
-	action := policy.Action{Name: "kill-switch", Tier: policy.Tier2ExplicitConfirm}
-	approvedAt, err := time.Parse(time.RFC3339Nano, ev.ApprovedAt)
-	if err != nil {
-		return fmt.Errorf("invalid approval timestamp")
-	}
-	ap := policy.Approval{
-		Action:               "kill-switch",
-		Approved:             true,
-		ExplicitConfirmation: true,
-		ExplicitConfirm:      true,
-		Confirmed:            true,
-		PlanValid:            true,
-		SignatureValid:       true,
-		Signature:            ev.Signature,
-		PlanHash:             ev.PlanHash,
-		At:                   approvedAt,
-		Paths:                ev.Paths,
-		Wildcard:             ev.Wildcard,
-		Reparse:              ev.Reparse,
-		CloudSync:            ev.CloudSync,
-	}
-	if ev.ExpiresAt != "" {
-		expires, err := time.Parse(time.RFC3339Nano, ev.ExpiresAt)
-		if err != nil {
-			return fmt.Errorf("invalid approval expiry")
-		}
-		ap.ExpiresAt = expires
-	}
-	return policy.Evaluate(action, ap, false)
-}
-
-func (s *Server) validateKillSwitchEvidence(active bool, ev *killSwitchApprovalEvidence) error {
-	if err := validateKillSwitchEvidence(ev); err != nil {
-		return err
-	}
-	if s.approvalReplay == nil {
-		return fmt.Errorf("approval replay store unavailable")
-	}
-	if err := verifySignedKillSwitchEvidence(active, ev); err != nil {
-		return err
-	}
-	return nil
-}
-
-// verifySignedKillSwitchEvidence verifies security.ApprovalEvidence against
-// the pinned public keys exposed by the security package.
-func verifySignedKillSwitchEvidence(active bool, ev *killSwitchApprovalEvidence) error {
-	evidence := &security.ApprovalEvidence{
-		PlanHash:   ev.PlanHash,
-		Signature:  ev.Signature,
-		PublicKey:  ev.PublicKey,
-		ApprovedBy: ev.ApprovedBy,
-		ApprovedAt: ev.ApprovedAt,
-	}
-	if evidence.PlanHash == "" || evidence.Signature == "" || evidence.PublicKey == "" || evidence.ApprovedBy == "" || evidence.ApprovedAt == "" {
-		return fmt.Errorf("incomplete signed approval evidence")
-	}
-
-	approvedAt, err := time.Parse(time.RFC3339Nano, evidence.ApprovedAt)
-	if err != nil {
-		return fmt.Errorf("invalid signed approval timestamp")
-	}
-	now := time.Now().UTC()
-	if approvedAt.After(now) || now.Sub(approvedAt) > policy.MaxApprovalAge {
-		return fmt.Errorf("signed approval timestamp out of range")
-	}
-
-	publicBytes, err := decodeBase64Key(evidence.PublicKey)
-	if err != nil {
-		return err
-	}
-	if len(publicBytes) != ed25519.PublicKeySize {
-		return fmt.Errorf("invalid public key length")
-	}
-	publicKey := ed25519.PublicKey(publicBytes)
-	pinned := false
-	for _, key := range security.ApprovedPublicKeyList() {
-		if bytes.Equal(publicKey, key) {
-			pinned = true
-			break
-		}
-	}
-	if !pinned {
-		return fmt.Errorf("public key not pinned")
-	}
-
-	signatureBytes, err := decodeBase64Signature(evidence.Signature)
-	if err != nil || len(signatureBytes) != ed25519.SignatureSize {
-		return fmt.Errorf("invalid signature encoding")
-	}
-	if ev.Nonce == "" {
-		return fmt.Errorf("signed evidence requires nonce")
-	}
-	if len(ev.Nonce) < security.MinNonceLength || len(ev.Nonce) > security.MaxNonceLength {
-		return fmt.Errorf("invalid signed evidence nonce")
-	}
-	if ev.Timestamp == "" {
-		return fmt.Errorf("signed evidence requires timestamp")
-	}
-	timestampValue := ev.Timestamp
-	requestTime, err := time.Parse(time.RFC3339Nano, timestampValue)
-	if err != nil {
-		return fmt.Errorf("invalid signed evidence timestamp")
-	}
-	if requestTime.After(now) || now.Sub(requestTime) > policy.MaxApprovalAge {
-		return fmt.Errorf("signed evidence timestamp out of range")
-	}
-	message, err := json.Marshal(struct {
-		PlanHash   string    `json:"plan_hash"`
-		Capability string    `json:"capability"`
-		Active     bool      `json:"active"`
-		ApprovedBy string    `json:"approved_by"`
-		ApprovedAt time.Time `json:"approved_at"`
-		Nonce      string    `json:"nonce"`
-		Timestamp  time.Time `json:"timestamp"`
-	}{PlanHash: evidence.PlanHash, Capability: "kill-switch", Active: active, ApprovedBy: evidence.ApprovedBy, ApprovedAt: approvedAt, Nonce: ev.Nonce, Timestamp: requestTime})
-	if err != nil {
-		return err
-	}
-	if !ed25519.Verify(publicKey, message, signatureBytes) {
-		return fmt.Errorf("invalid signature")
-	}
-	return nil
-}
-
-func decodeBase64Key(value string) ([]byte, error) {
-	b, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil {
-		b, err = base64.URLEncoding.DecodeString(value)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("invalid public key encoding")
-	}
-	return b, nil
-}
-
-func decodeBase64Signature(value string) ([]byte, error) {
-	b, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil {
-		b, err = base64.URLEncoding.DecodeString(value)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("invalid signature encoding")
-	}
-	return b, nil
+	writeJSON(w, map[string]any{"kill_switch": s.killSwitchActive(), "status": "applied"})
 }
 
 func strictJSONDecode(r io.Reader, dst any, maxBytes int64) error {
@@ -871,25 +966,39 @@ func (s *Server) handleIntegrationCapabilities(w http.ResponseWriter, r *http.Re
 // operation because it performs outbound (loopback-only) network activity.
 func (s *Server) handleIntegrationRefresh(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	if !s.sameOriginRequest(r) {
-		http.Error(w, "cross-site mutation rejected", http.StatusForbidden)
+		writeJSONError(w, "cross-site mutation rejected", http.StatusForbidden)
+		return
+	}
+	if !s.csrfValid(r) {
+		writeJSONError(w, "csrf token required", http.StatusForbidden)
 		return
 	}
 	if s.integrations == nil {
-		http.Error(w, "integrations unavailable", http.StatusServiceUnavailable)
+		writeJSONError(w, "integrations unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if err := s.integrations.RefreshCapabilities(r.Context()); err != nil {
-		http.Error(w, "refresh failed", http.StatusInternalServerError)
+		writeJSONError(w, "refresh failed", http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]any{
 		"status":  "refreshed",
 		"updated": s.integrations.LastUpdate(),
 	})
+}
+
+// writeJSONError writes a JSON error body with the given status code. All
+// API endpoints must return JSON, never plaintext http.Error bodies, so
+// browser and programmatic clients can parse failures uniformly.
+func writeJSONError(w http.ResponseWriter, message string, status int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": message, "status": status})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

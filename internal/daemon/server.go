@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -29,6 +30,14 @@ type Server struct {
 	taskos    *taskos.Client
 	dataDir   string
 	cfg       config.Config
+
+	// initErr records constructor failures (data dir creation, discovery
+	// state load, audit log creation). They are reported by Start so callers
+	// fail closed instead of running with silently missing infrastructure.
+	initErr error
+	// auditErr records the first audit Append failure so a vanished audit
+	// trail has a signal instead of being swallowed.
+	auditErr error
 
 	killMu           sync.RWMutex
 	killSwitch       bool
@@ -57,11 +66,18 @@ func NewServer(cfg config.Config, dataDir string) *Server {
 	if dataDir == "" {
 		dataDir = "."
 	}
-	_ = os.MkdirAll(dataDir, 0o700)
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return &Server{cfg: cfg, dataDir: dataDir, initErr: fmt.Errorf("create data directory: %w", err)}
+	}
 
 	radar := discovery.NewRadar(dataDir)
-	_ = radar.Load()
-	audit, _ := store.NewAuditLog(filepath.Join(dataDir, "audit"))
+	if err := radar.Load(); err != nil {
+		return &Server{cfg: cfg, dataDir: dataDir, radar: radar, initErr: fmt.Errorf("load discovery state: %w", err)}
+	}
+	audit, err := store.NewAuditLog(filepath.Join(dataDir, "audit"))
+	if err != nil {
+		return &Server{cfg: cfg, dataDir: dataDir, radar: radar, initErr: fmt.Errorf("create audit log: %w", err)}
+	}
 
 	s := &Server{
 		radar:      radar,
@@ -88,11 +104,37 @@ func NewServer(cfg config.Config, dataDir string) *Server {
 	return s
 }
 
+// InitError reports a constructor failure (data directory, discovery state,
+// or audit log). Start returns it, so a daemon with missing infrastructure
+// never serves traffic.
+func (s *Server) InitError() error { return s.initErr }
+
+// AuditError reports the first audit Append failure, if any. A non-nil result
+// means part of the audit trail was silently lost and must be surfaced.
+func (s *Server) AuditError() error {
+	s.auditMu.Lock()
+	defer s.auditMu.Unlock()
+	return s.auditErr
+}
+
+// VerifyAuditChain re-verifies the persisted audit hash chain and returns the
+// first verification failure, or nil when the chain is intact.
+func (s *Server) VerifyAuditChain() error {
+	if s == nil || s.audit == nil {
+		return errors.New("audit log unavailable")
+	}
+	_, err := s.audit.Verify()
+	return err
+}
+
 func (s *Server) Start(ctx context.Context) error {
 	s.startMu.Lock()
 	defer s.startMu.Unlock()
 	if s.started {
 		return nil
+	}
+	if s.initErr != nil {
+		return s.initErr
 	}
 
 	s.approvals.KillSwitch(s.KillSwitch())
@@ -118,7 +160,11 @@ func (s *Server) Stop() error {
 			}
 			s.radar.Stop()
 		}
-		if err := s.persistKillState(s.KillSwitch()); err != nil && s.stopErr == nil {
+		persist := s.persistKillState
+		if persist == nil {
+			persist = s.persistKillSwitchState
+		}
+		if err := persist(s.KillSwitch()); err != nil && s.stopErr == nil {
 			s.stopErr = err
 		}
 		s.auditAction("daemon.stop", "daemon", nil)
@@ -367,12 +413,14 @@ func (s *Server) DenyRequest(id string) error {
 func (s *Server) Deny(id string) error { return s.DenyRequest(id) }
 
 func (s *Server) auditAction(action, actor string, meta map[string]any) {
-	if s.audit == nil {
+	if s == nil || s.audit == nil {
 		return
 	}
 	s.auditMu.Lock()
 	defer s.auditMu.Unlock()
-	_ = s.audit.Append(action, actor, meta)
+	if err := s.audit.Append(action, actor, meta); err != nil && s.auditErr == nil {
+		s.auditErr = fmt.Errorf("audit append %q: %w", action, err)
+	}
 }
 
 func (s *Server) Serve(listener net.Listener) error {

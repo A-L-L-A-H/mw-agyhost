@@ -160,6 +160,7 @@ type Radar struct {
 	state   DiscoveryState
 	ticker  *time.Ticker
 	stopCh  chan struct{}
+	stopOne sync.Once
 	wg      sync.WaitGroup
 }
 
@@ -276,6 +277,12 @@ func (r *Radar) Start(ctx context.Context, cfg config.DiscoveryConfig) {
 	if !cfg.Enabled {
 		return
 	}
+	select {
+	case <-r.stopCh:
+		// Already stopped; do not start a goroutine that can never be stopped.
+		return
+	default:
+	}
 	interval, err := time.ParseDuration(cfg.Interval)
 	if err != nil {
 		interval = 5 * time.Minute
@@ -298,30 +305,36 @@ func (r *Radar) Start(ctx context.Context, cfg config.DiscoveryConfig) {
 	}()
 }
 
+// Stop halts the scan loop. It is idempotent: calling it more than once is
+// safe and never panics on a double channel close.
 func (r *Radar) Stop() {
-	if r.ticker != nil {
-		r.ticker.Stop()
-	}
-	close(r.stopCh)
+	r.stopOne.Do(func() {
+		if r.ticker != nil {
+			r.ticker.Stop()
+		}
+		close(r.stopCh)
+	})
 	r.wg.Wait()
 }
 
 func (r *Radar) ScanOnce() { r.scanOnce() }
 
 func (r *Radar) scanOnce() {
-	r.mu.Lock()
+	// The previous state stays published until a complete replacement has been
+	// gathered, so concurrent readers never observe a transient empty snapshot.
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	r.state.SchemaVersion = currentSchemaVersion
-	r.state.GeneratedAt = now
-	r.state.LastScan = now
-	r.state.PolicySnapshot = "default"
-	r.state.Warnings = []string{}
-	r.state.Ports = []int{}
-	r.state.Processes = []ProcessInfo{}
-	r.state.Files = []FileInfo{}
-	r.state.StartupEntries = []StartupInfo{}
-	r.state.Services = Services{}
-	r.mu.Unlock()
+	next := DiscoveryState{
+		SchemaVersion:  currentSchemaVersion,
+		GeneratedAt:    now,
+		PolicySnapshot: "default",
+		LastScan:       now,
+		Ports:          []int{},
+		Processes:      []ProcessInfo{},
+		Files:          []FileInfo{},
+		StartupEntries: []StartupInfo{},
+		Services:       Services{},
+		Warnings:       []string{},
+	}
 
 	var services Services
 	ports := make([]int, 0, len(allowList))
@@ -375,13 +388,14 @@ func (r *Radar) scanOnce() {
 		warnings = append(warnings, detectWarnings()...)
 	}
 
+	next.Ports = ports
+	next.Processes = processes
+	next.Files = files
+	next.StartupEntries = startup
+	next.Services = services
+	next.Warnings = warnings
 	r.mu.Lock()
-	r.state.Ports = ports
-	r.state.Processes = processes
-	r.state.Files = files
-	r.state.StartupEntries = startup
-	r.state.Services = services
-	r.state.Warnings = warnings
+	r.state = next
 	r.mu.Unlock()
 
 	_ = r.Save()

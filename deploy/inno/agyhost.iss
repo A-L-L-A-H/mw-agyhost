@@ -34,8 +34,13 @@ SolidCompression=yes
 WizardStyle=modern
 InfoAfterFile={#SourceDir}\checksums.txt
 
-SignTool=release
-SignedUninstaller=yes
+; Signing is opt-in: pass /Srelease="<sign command>" to ISCC to enable it.
+; Without it the installer is built unsigned (CI default), which keeps the
+; compile gate green on runners without a code-signing certificate.
+#ifdef SignTool
+  SignTool={#SignTool}
+  SignedUninstaller=yes
+#endif
 
 [Files]
 Source: "{#SourceDir}\agy-host.exe"; DestDir: "{app}"; Flags: ignoreversion

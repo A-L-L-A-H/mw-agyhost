@@ -26,6 +26,10 @@ func (m *chatSessionMgr) Start(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// Pick up any history written by the legacy spaced data directory before
+	// loading, so an upgrade never hides the user's existing sessions.
+	migrateLegacyHistory()
+
 	m.sessions = LoadSessions()
 	fmt.Printf("[webhost] Loaded %d chat sessions from JSONL\n", len(m.sessions))
 	return nil
@@ -107,6 +111,9 @@ func (m *chatSessionMgr) RemoveSession(conversationID string) error {
 // redacting credential-looking values on the way out.
 func rewriteHistoryFile(sessions []Session) error {
 	fpath := chatHistoryFile()
+	if fpath == "" {
+		return fmt.Errorf("create chat history dir: %w", errNoChatHistoryDir)
+	}
 	if err := os.MkdirAll(filepath.Dir(fpath), 0o700); err != nil {
 		return fmt.Errorf("create chat history dir: %w", err)
 	}

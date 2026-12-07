@@ -39,6 +39,33 @@ var (
 	procShellNotifyIconW  = modShell32.NewProc("Shell_NotifyIconW")
 )
 
+// procBinding ties a declared LazyProc to the DLL it must be resolved from.
+// The Windows regression test walks these bindings and calls Find() on the
+// REAL package variables, so a proc bound to the wrong DLL fails the test
+// instead of panicking the process at first use.
+type procBinding struct {
+	dll  string
+	name string
+	proc *windows.LazyProc
+}
+
+func procBindings() []procBinding {
+	return []procBinding{
+		{"user32.dll", "RegisterClassExW", procRegisterClassExW},
+		{"user32.dll", "CreateWindowExW", procCreateWindowExW},
+		{"user32.dll", "DefWindowProcW", procDefWindowProcW},
+		{"user32.dll", "GetMessageW", procGetMessageW},
+		{"user32.dll", "DispatchMessageW", procDispatchMessageW},
+		{"user32.dll", "PostMessageW", procPostMessageW},
+		{"user32.dll", "DestroyWindow", procDestroyWindow},
+		{"user32.dll", "UnregisterClassW", procUnregisterClassW},
+		{"user32.dll", "LoadIconW", procLoadIconW},
+		{"user32.dll", "SetWindowLongPtrW", procSetWindowLongPtrW},
+		{"kernel32.dll", "GetModuleHandleW", procGetModuleHandleW},
+		{"shell32.dll", "Shell_NotifyIconW", procShellNotifyIconW},
+	}
+}
+
 const (
 	notifyWindowClass = "AGYHostNotifyClass"
 

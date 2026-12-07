@@ -7,6 +7,14 @@
 - None for configuration; schema v2 is unchanged.
 - v1.3.0 wrote chat history to `%LOCALAPPDATA%\AGY Host\state\chat-history.jsonl`; later builds use `%LOCALAPPDATA%\agy-host\state\chat-history.jsonl` and migrate the old file without deleting it.
 
+## [1.3.4](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.3.3...v1.3.4) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ci:** lowercase runner label Linux to linux ([90b51ab](https://github.com/A-L-L-A-H/mw-agyhost/commit/90b51abf6913ba71d63d8efb30d52da591d96038))
+* **security:** add commitlint config ([4d28bc2](https://github.com/A-L-L-A-H/mw-agyhost/commit/4d28bc2594f0f356d406b3501802528a6735d167))
+
 ## [1.3.1](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.3.0...v1.3.1) (2026-12-07)
 
 

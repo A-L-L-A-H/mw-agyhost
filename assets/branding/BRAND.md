@@ -20,6 +20,18 @@
 
 Light-mode overrides live in `internal/webhost/assets/app.css` `@media (prefers-color-scheme: light)`. The branding SVGs are designed for dark backgrounds; on light backgrounds the shield silhouette (`#141b30`) carries the shape.
 
+### Runtime tray colours (NOT brand tokens — documented for accuracy)
+
+The GDI-drawn tray icon uses its own Material-hue set in `internal/tray/app_windows.go` (`statusColors`). These are **intentionally separate** from the brand palette because they must read as *state*, not as brand. Do **not** "fix" them to brand colours without a coordinated change to the tray silhouette tests (`internal/tray/icon_shape_test.go`).
+
+| Tray state | Fill (BGR `COLORREF`) | Hex |
+|------------|----------------------|-----|
+| healthy | `0x2E7D32` | `#327D2E` (BGR) ≈ Material Green 800 |
+| approval pending | `0xF9A825` | `#25A8F9` (BGR) ≈ Amber 800 |
+| degraded | `0xEF6C00` | `#006CEF` (BGR) ≈ Orange 800 |
+| kill switch | `0xC62828` | `#2828C6` (BGR) ≈ Red 800 |
+| busy | `0x1565C0` | `#C06515` (BGR) ≈ Blue 800 |
+
 ### Rules
 - **No new colours.** If a design needs a colour not in this table, propose it here first.
 - **No gradients, no filters, no drop-shadows** in any SVG asset. Flat fills and strokes only.
@@ -75,7 +87,18 @@ Minimum size: 16 × 16 px.
 
 ---
 
-## 5. Wordmark (wordmark.svg)
+## 5. Favicon Mark (favicon.svg)
+
+Square-format cut of the Guardian shield tuned for browser favicons.
+
+- **Canvas:** `viewBox="0 0 64 64"`, transparent background.
+- **Differs from `logo.svg`:** 4-unit outline instead of 3, and a slightly narrower shield so the three shapes still separate when a browser downscales to 16 CSS px.
+- **Usage:** `<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">` in the webhost HTML, or a copied copy under `internal/webhost/assets/`.
+- **Minimum size:** 16 × 16 px (the only size it is designed for).
+
+---
+
+## 6. Wordmark (wordmark.svg)
 
 Horizontal lockup: guardian mark (left) + "AGY Host Assistant" text (right).
 
@@ -90,7 +113,7 @@ Do NOT stack the wordmark vertically. Do NOT add a background rectangle. Do NOT 
 
 ---
 
-## 6. Banner (banner.svg)
+## 7. Banner (banner.svg)
 
 README hero image.
 
@@ -102,7 +125,7 @@ README hero image.
 
 ---
 
-## 7. App Icon (icon.ico)
+## 8. App Icon (icon.ico)
 
 Multi-size ICO for the **installer** and **desktop shortcut**.
 
@@ -140,7 +163,7 @@ The generator source is `main.go` in the same temp directory. It renders the shi
 
 ---
 
-## 8. Tray Icon Rules
+## 9. Tray Icon Rules
 
 - The tray icon is **drawn at runtime** by `internal/tray/` using Win32 GDI.
 - Five badge states exist (see `internal/tray/badge.go`): healthy (filled disc), approval-pending (ring + centre dot), degraded (triangle), kill-switch (square + bar), busy (hollow ring).
@@ -150,12 +173,13 @@ The generator source is `main.go` in the same temp directory. It renders the shi
 
 ---
 
-## 9. Asset Manifest
+## 10. Asset Manifest
 
 | Path | Purpose | Where used | One-line copy |
 |------|---------|------------|---------------|
-| `assets/branding/logo.svg` | Primary product mark | README badge, docs favicon, any 64 px context | "Guardian shield — the host under watch" |
+| `assets/branding/logo.svg` | Primary product mark | README badge, docs inline, any 64 px context | "Guardian shield — the host under watch" |
 | `assets/branding/logo-mono.svg` | Single-colour mark | Favicon (mask-image), print, engraving | Same glyph, context colour |
+| `assets/branding/favicon.svg` | Favicon-tuned mark | `<link rel="icon">` in webhost HTML | Same glyph, thicker outline |
 | `assets/branding/wordmark.svg` | Horizontal lockup | Docs headers, slide decks, README sub-hero | "AGY Host Assistant" |
 | `assets/branding/banner.svg` | README hero | Top of README.md (1200×300) | "Local-first PC stewardship for Windows" |
 | `assets/branding/icon.ico` | Installer + shortcut icon | Inno Setup wizard, desktop shortcut, taskbar | Shield glyph, 6 frames |
@@ -167,7 +191,7 @@ The generator source is `main.go` in the same temp directory. It renders the shi
 
 ---
 
-## 10. Do / Don't
+## 11. Do / Don't
 
 | ✅ Do | ❌ Don't |
 |-------|----------|
@@ -176,6 +200,7 @@ The generator source is `main.go` in the same temp directory. It renders the shi
 | Validate every SVG with `[xml]` cast before committing | Ship malformed XML |
 | Keep banner ≤ 6 KB | Embed raster images in SVG |
 | Use `currentColor` for mono contexts | Hardcode fills in logo-mono.svg |
+| Use `favicon.svg` for browser icons (thicker outline) | Use `logo.svg` at 16 CSS px in a favicon |
 | Regenerate icon.ico from the Go generator | Hand-edit the .ico binary |
 | Draw the tray icon at runtime (GDI) | Ship a static tray bitmap |
 | Keep text ≥ 18 px at 1200 px canvas | Use tiny text that vanishes at 640 px |

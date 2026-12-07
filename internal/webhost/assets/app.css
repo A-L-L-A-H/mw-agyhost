@@ -83,6 +83,16 @@ body {
   max-width: 900px;
 }
 
+/* Brand mark shown in every page header. The logo is an inline data URI of a
+   local SVG, so it needs no network fetch and works in both themes. */
+.brand-logo {
+  width: 28px;
+  height: 28px;
+  vertical-align: text-bottom;
+  margin-right: var(--space-2);
+  border-radius: 6px;
+}
+
 header {
   border-bottom: 1px solid var(--border);
   margin-bottom: var(--space-4);

@@ -553,6 +553,29 @@ func TestHandshakeSurvivesMalformedBody(t *testing.T) {
 	}
 }
 
+func TestIsLoopbackPortRejectsInvalidAndNonLoopback(t *testing.T) {
+	// Valid loopback ports are allowed.
+	for _, port := range []int{1, 80, 1234, 3425, 4550, 65535} {
+		if !isLoopbackPort(port) {
+			t.Fatalf("expected loopback port %d to be allowed", port)
+		}
+	}
+	// Out-of-range TCP ports are rejected.
+	for _, port := range []int{-1, 0, 65536, 70000, 1 << 20} {
+		if isLoopbackPort(port) {
+			t.Fatalf("expected invalid port %d to be rejected", port)
+		}
+	}
+	// The host the radar dials must resolve to a loopback address.
+	addr, err := net.ResolveIPAddr("ip", loopbackHost)
+	if err != nil {
+		t.Fatalf("cannot resolve %s: %v", loopbackHost, err)
+	}
+	if !addr.IP.IsLoopback() {
+		t.Fatalf("%s does not resolve to a loopback address: %s", loopbackHost, addr.IP)
+	}
+}
+
 func TestCollectWarningSignalsReadsLiveHostWithoutMutation(t *testing.T) {
 	signals := collectWarningSignals(Services{})
 	// The query is read-only and platform dependent; the only invariant is that

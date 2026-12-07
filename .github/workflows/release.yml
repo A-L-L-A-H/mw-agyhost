@@ -634,7 +634,7 @@ jobs:
       # instead of publishing.
       - name: Verify version provenance (VERSION == tag == manifest)
         env:
-          TAG: ${{ needs.release-please.outputs.tag_name }}
+          TAG: ${{ env.RELEASE_TAG }}
         run: |
           set -euo pipefail
           ver="${TAG#v}"

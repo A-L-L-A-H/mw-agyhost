@@ -153,7 +153,23 @@ func main() {
 	}
 
 	if err := app.Run(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "tray:", err)
-		os.Exit(1)
+		// Tray/notification-area initialisation failure (for example
+		// Shell_NotifyIconW(NIM_ADD) failing in a headless or restricted
+		// session) must not take down the whole host: the local Web UI is
+		// still reachable and usable without a tray icon. Log the tray error
+		// and keep running until the context is cancelled, or stdin is closed
+		// (EOF) so a headless launch remains quittable without a tray menu.
+		fmt.Fprintln(os.Stderr, "tray (non-fatal):", err)
+		go func() {
+			// Drain stdin until EOF, then cancel so main() can return.
+			buf := make([]byte, 4096)
+			for {
+				if _, err := os.Stdin.Read(buf); err != nil {
+					cancel()
+					return
+				}
+			}
+		}()
+		<-ctx.Done()
 	}
 }

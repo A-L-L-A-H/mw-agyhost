@@ -1,5 +1,7 @@
 # AGY Host Assistant
 
+![AGY Host Assistant banner](assets/branding/banner.svg)
+
 A local-first Windows tray companion for understanding and safely maintaining your PC and the local AI tooling ecosystem around it.
 
 [![Release](https://img.shields.io/github/v/release/A-L-L-A-H/mw-agyhost?sort=semver)](https://github.com/A-L-L-A-H/mw-agyhost/releases)
@@ -75,7 +77,7 @@ cosign verify-blob `
 
 ### Installer
 
-`deploy/inno/agyhost.iss` builds `mw-agyhost-setup-<version>-windows-amd64.exe` in the release workflow and uploads it next to the archives. It installs per-user under `%LOCALAPPDATA%\Programs\A-L-L-A-H\AGY Host` with `PrivilegesRequired=lowest` — no elevation, no service, no Run key, Start Menu entry plus an optional desktop shortcut. Signing is opt-in: the release build is currently unsigned, and passing `/Srelease="..."` to ISCC enables Authenticode when a certificate is available. If a release has no installer asset, use the archive.
+`deploy/inno/agyhost.iss` builds `mw-agyhost-setup-<version>-windows-amd64.exe` and `mw-agyhost-setup-<version>-windows-arm64.exe` in the release workflow. Both installers are per-user under `%LOCALAPPDATA%\Programs\A-L-L-A-H\AGY Host` with `PrivilegesRequired=lowest`. The release enforces: if `WINDOWS_SIGNING_PFX_B64` / `WINDOWS_SIGNING_PFX_PASSWORD` are absent, the publish step fails closed (installer is NOT uploaded). All uploads use the immutable-gate preflight (no `--clobber`, hash-compare on re-execute).
 
 ### Build from source
 
@@ -96,7 +98,6 @@ Produce release-shaped binaries with `-trimpath -ldflags "-s -w -H=windowsgui"` 
 | `agy-host.exe` | Tray icon, context menu, embedded loopback WebHost | Shipped |
 | `agy-hostd.exe` | Per-user daemon: radar, scheduler, reports, audit | Shipped |
 | `agy-hostctl.exe` | `doctor` (config + audit-chain check) and `mcp` capability listing | Shipped |
-| `agy-host-elevated.exe` | Phase-0 scaffold that prints a banner | Not wired, not installed |
 
 ---
 
@@ -291,12 +292,11 @@ Implemented: per-status icon silhouettes and approval-count badges on the tray, 
 | 1 | Windows notification delivery depends on the local notification subsystem | Watch the tray icon / open the page |
 | 2 | Chat history stores metadata only; no cancel-all control | Send a new message or use Stop; keep your own notes for conversation text |
 | 3 | Named-pipe IPC is scaffold only; peer-SID check is a stub | Tray and daemon share one process, no privilege split |
-| 4 | `agy-host-elevated.exe` prints a banner and exits | None needed — nothing invokes it |
-| 5 | The published installer is unsigned | Verify `checksums.txt`, or install from the archive |
-| 6 | Settings backend, quiet-hours, autostart, and update-channel controls are informational/disabled | Edit `config\config.json`; use the installer's opt-in autostart task |
-| 7 | Tray status uses distinct silhouettes and tooltips | Hover for the text cue if needed |
-| 8 | Theme supports system/light/dark, forced-colors, and reduced-motion | Choose under Settings → Theme |
-| 9 | Doctor page is read-only; full chain verification needs the CLI | Run `agy-hostctl doctor` in a terminal |
+| 4 | The published installer is unsigned | Verify `checksums.txt`, or install from the archive |
+| 5 | Settings backend, quiet-hours, autostart, and update-channel controls are informational/disabled | Edit `config\config.json`; autostart is installer opt-in only — the app never writes a Run key |
+| 6 | Tray status uses distinct silhouettes and tooltips | Hover for the text cue if needed |
+| 7 | Theme supports system/light/dark, forced-colors, and reduced-motion | Choose under Settings → Theme |
+| 8 | Doctor page is read-only; full chain verification needs the CLI | Run `agy-hostctl doctor` in a terminal |
 
 ---
 
@@ -348,3 +348,4 @@ See [LICENSE](LICENSE) for the terms that apply to this repository.
 ---
 
 *AGY Host Assistant — local-first host stewardship for Windows. Read-only by default, auditable by design.*
+

@@ -1,5 +1,7 @@
 # AGY Host Assistant — User Guide
 
+![AGY Host Assistant banner](../assets/branding/banner.svg)
+
 This guide describes what AGY Host Assistant **actually does in the current build**, verified against the shipped source. Where a feature is planned but not yet present, it says so rather than describing an aspiration. See [Known limitations](#known-limitations) for the full list.
 
 ---
@@ -42,7 +44,7 @@ go build ./...
 go test ./...
 ```
 
-The four binaries land in the repository root. Only `agy-host.exe`, `agy-hostd.exe`, and `agy-hostctl.exe` are functional; `agy-host-elevated.exe` is a scaffold that prints a banner and exits.
+The three binaries land in the repository root: `agy-host.exe`, `agy-hostd.exe`, and `agy-hostctl.exe`. All three are functional.
 
 ---
 
@@ -289,10 +291,9 @@ Every approval decision, kill-switch change, report generation, and daemon start
 | 1 | Windows toast delivery depends on the local notification subsystem | Watch the tray icon and report/approvals pages |
 | 2 | Chat history stores metadata only, not message text | Keep your own notes if you need conversation content |
 | 3 | Named-pipe IPC is a scaffold; no SID check | Tray and daemon share one process |
-| 4 | `agy-host-elevated.exe` is a banner-only scaffold | Ignore it |
-| 5 | The published installer is unsigned | Verify `checksums.txt`, or install from the archive |
-| 6 | Doctor page is read-only; full chain verification needs the CLI | Run `agy-hostctl doctor` from a terminal |
-| 7 | Quiet hours, autostart runtime changes, and update channel are not applied by Settings | Configure on host / use the installer's opt-in task |
+| 4 | The published installer is unsigned | Verify `checksums.txt`, or install from the archive |
+| 5 | Doctor page is read-only; full chain verification needs the CLI | Run `agy-hostctl doctor` from a terminal |
+| 6 | Quiet hours, autostart runtime changes, and update channel are not applied by Settings | Configure on host; autostart is installer opt-in only — the app never writes a Run key |
 
 ---
 

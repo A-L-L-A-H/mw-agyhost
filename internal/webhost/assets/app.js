@@ -71,6 +71,30 @@
     return sawChunk;
   }
 
+  // Normalize DiscoveryState.Services to a flat array. The Go type uses a
+  // custom MarshalJSON that emits a name-keyed object {name: ServiceInfo}.
+  // The Integrations page expects an array. This helper handles both shapes.
+  function normalizeServices(services) {
+    if (!services) {
+      return [];
+    }
+    // Already an array? Return as-is.
+    if (Array.isArray(services)) {
+      return services;
+    }
+    // Name-keyed object (Go MarshalJSON output)? Convert to array.
+    const out = [];
+    for (const key of Object.keys(services)) {
+      const svc = services[key];
+      // Preserve the name in the object for renderServiceCard.
+      if (svc && typeof svc === 'object' && !svc.name && !svc.Name) {
+        svc.name = key;
+      }
+      out.push(svc);
+    }
+    return out;
+  }
+
   function statusLabel(value) {
     const known = {
       healthy: "Healthy",
@@ -561,7 +585,8 @@
         const integrations = results[1] || {};
         const taskosStatus = results[2] || null;
         const capabilityPayload = results[3] || {};
-        const services = discovery.services || discovery.Services || [];
+        // Normalize: Go MarshalJSON emits a name-keyed object; we need an array.
+        const services = normalizeServices(discovery.services || discovery.Services);
         const capabilities = capabilityPayload.capabilities || {};
 
         cards.textContent = "";

@@ -13,11 +13,40 @@ import (
 	"github.com/A-L-L-A-H/mw-agyhost/internal/instance"
 )
 
-func TestNewProductionHostRequiresPersistedDaemonState(t *testing.T) {
+func TestNewProductionHostBootstrapsMissingKillState(t *testing.T) {
 	tmpDir := t.TempDir()
-	if _, err := newProductionHost(config.Default(), tmpDir); err == nil {
-		t.Fatal("newProductionHost must fail closed when daemon state is missing")
+
+	// No state/kill-switch.json exists yet — fresh profile.
+	host, err := newProductionHost(config.Default(), tmpDir)
+	if err != nil {
+		t.Fatalf("newProductionHost must succeed on a fresh profile: %v", err)
 	}
+	if host.daemon == nil {
+		t.Fatal("production host must retain daemon")
+	}
+
+	// The daemon must have persisted the default kill-switch state (fail-closed: off).
+	statePath := filepath.Join(tmpDir, "state", "kill-switch.json")
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("state/kill-switch.json must be created on bootstrap: %v", err)
+	}
+	var persisted struct {
+		Active bool `json:"active"`
+	}
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("state/kill-switch.json must be valid JSON: %v", err)
+	}
+	if persisted.Active {
+		t.Fatal("persisted kill switch must default to false (fail-closed)")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := host.daemon.Start(ctx); err != nil {
+		t.Fatalf("daemon Start failed: %v", err)
+	}
+	t.Cleanup(func() { _ = host.daemon.Stop() })
 }
 
 func TestNewProductionHostInjectsDaemonAndApprovals(t *testing.T) {

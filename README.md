@@ -2,29 +2,61 @@
 
 ![AGY Host Assistant banner](assets/branding/banner.svg)
 
-A local-first Windows tray companion for understanding and safely maintaining your PC and the local AI tooling ecosystem around it.
+**Local-first Windows tray companion for keeping an eye on your PC and your local AI tools — with approvals and an audit trail before anything changes.**
 
 [![Release](https://img.shields.io/github/v/release/A-L-L-A-H/mw-agyhost?sort=semver)](https://github.com/A-L-L-A-H/mw-agyhost/releases)
-[![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go)](https://go.dev/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?logo=windows)](https://www.microsoft.com/windows)
 [![CI](https://img.shields.io/github/actions/workflow/status/A-L-L-A-H/mw-agyhost/ci.yml?branch=main&label=CI)](https://github.com/A-L-L-A-H/mw-agyhost/actions/workflows/ci.yml)
 
-> **Status: Phase 0 foundation, actively developing.** The safety model, discovery radar, report generator, approval policy engine, kill-switch approval flow, and approval decision UI are implemented and tested. A small number of surfaces are intentionally minimal — see [Known limitations](#-known-limitations).
+> **Status:** v1.3.0 is published. This is a local-first foundation with chat, service discovery, tiered approvals, daily reports, doctor checks, and a fail-closed safety model. Read [Known limitations](#-known-limitations) before installing.
 
----
+### What it does
 
-## What it does
+- **Chats with local models only** — Magpie, Ollama, or LM Studio on loopback; no cloud endpoint is configured.
+- **Shows what is actually running** — a discovery radar reports local services, ports, versions, PIDs, models, and warnings.
+- **Gates changes behind signed plans** — mutations use safety tiers, typed `CONFIRM`, nonce replay protection, and a two-step kill switch.
+- **Writes an auditable local record** — a nine-section daily report and a hash-linked audit chain you can verify with `agy-hostctl doctor`.
 
-| Capability | Detail |
+### Why not just run ChatGPT or Ollama locally?
+
+A local LLM answers prompts. AGY Host is the supervisory layer around the machine and the other local services: it discovers what is present, keeps chat loopback-only, redacts credentials, turns maintenance ideas into structured capability proposals, and requires explicit approval before anything mutates your PC.
+
+### Install in one command
+
+PowerShell, 64-bit Windows (use `arm64` instead of `amd64` on Windows ARM):
+
+```powershell
+$v='1.3.0'; $arch='amd64'; $zip="mw-agyhost_${v}_windows_${arch}.zip"; iwr "https://github.com/A-L-L-A-H/mw-agyhost/releases/download/v$v/$zip" -OutFile $zip; iwr "https://github.com/A-L-L-A-H/mw-agyhost/releases/download/v$v/checksums.txt" -OutFile checksums.txt; $h=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant(); if (-not (Select-String -Path checksums.txt -Pattern "^$h\s+$([regex]::Escape($zip))$")) { throw 'Checksum mismatch' }; $dir="mw-agyhost-$v-$arch"; Expand-Archive $zip -DestinationPath $dir -Force; & ".\$dir\agy-host.exe"
+```
+
+### Who it is for / who it is not for
+
+| For | Not for |
 |---|---|
-| **Native Windows tray** | Win32 `Shell_NotifyIconW`, taskbar-restart recovery, per-status GDI icons, seven menu actions, left-click opens Chat |
-| **Local chat** | Loopback-only streaming chat against Magpie (`127.0.0.1:3425`), Ollama, or LM Studio, with a live model picker filled from `/api/chat/models` |
-| **Discovery radar** | Probes Magpie, TaskOS, Ollama, LM Studio on fixed loopback ports; reports port, version, PID, and warnings |
-| **Approval decision UI** | Cards per pending request with tier, action, requested state, rollback ID, plan hash, expiry, Approve/Defer, and typed `CONFIRM` |
-| **Kill-switch approval flow** | Two-step: request a signed Tier 2 plan, then approve it with a typed `CONFIRM`. Boolean-only requests are rejected |
-| **Daily reports** | Nine-section markdown report rendered as cards, with copy, Markdown download, and refresh |
-| **Encrypted evidence path** | Ed25519-signed plans, nonce replay store with durable persistence, hash-linked audit chain with an in-repo verifier |
-| **Notifications** | Audit-logged only — no Windows toast is raised in this build |
+| Developers and power users running local LLMs who want visibility and a safety layer around the host | Cloud-only AI users who expect a remote service account |
+| Privacy-conscious users who want loopback-only chat and no telemetry | Anyone looking for a “magic button” that mutates the PC without confirmation |
+| Small teams evaluating a local-first host-stewardship pattern | Environments that require remote management, central policy, or an elevated Windows service |
+
+### Trust signals
+
+| Signal | Reality |
+|---|---|
+| **MIT licensed** | The source is public and permissively licensed — see [LICENSE](LICENSE). |
+| **SHA256 checksums** | Every release asset is listed in `checksums.txt`. |
+| **Keyless cosign signature** | `checksums.txt.sigstore.json` signs the checksum manifest through the release workflow. |
+| **SBOMs** | CycloneDX and SPDX software bills of materials are published with each archive. |
+| **Hash-linked audit chain** | Approval and kill-switch decisions are chained; `agy-hostctl doctor` verifies them. |
+| **Fail-closed defaults** | Tier 0, mutations off, egress deny, telemetry off, and loopback-only are enforced on every config load. |
+| **Loopback-only web host** | The local UI listens on `127.0.0.1` only, with host, session, CSRF, and same-origin checks. |
+
+### Brand and UI assets
+
+| Logo | Wordmark | Monochrome | Application icon |
+|---|---|---|---|
+| [![Logo](assets/branding/logo.svg)](assets/branding/logo.svg) | [![Wordmark](assets/branding/wordmark.svg)](assets/branding/wordmark.svg) | [![Monochrome logo](assets/branding/logo-mono.svg)](assets/branding/logo-mono.svg) | [![Application icon](assets/branding/icon.ico)](assets/branding/icon.ico) |
+
+No screenshots are embedded yet because a screenshot must show the real running app, not a mockup. See the [brand specification](assets/branding/BRAND.md) for the asset inventory.
 
 ---
 
@@ -36,8 +68,8 @@ Grab the archive for your architecture from [GitHub Releases](https://github.com
 
 | Asset | Contents |
 |---|---|
-| `mw-agyhost_<version>_windows_amd64.zip` | All four binaries, amd64 |
-| `mw-agyhost_<version>_windows_arm64.zip` | All four binaries, arm64 |
+| `mw-agyhost_<version>_windows_amd64.zip` | Three binaries (`agy-host`, `agy-hostd`, `agy-hostctl`), a quick-start guide, and the banner, amd64 |
+| `mw-agyhost_<version>_windows_arm64.zip` | Same archive contents, arm64 |
 | `checksums.txt` | SHA-256 for every asset |
 | `checksums.txt.sigstore.json` | Keyless cosign signature over the checksum file |
 | `*.cdx.json`, `*.spdx.json` | CycloneDX and SPDX SBOMs per archive |
@@ -77,7 +109,7 @@ cosign verify-blob `
 
 ### Installer
 
-`deploy/inno/agyhost.iss` builds `mw-agyhost-setup-<version>-windows-amd64.exe` and `mw-agyhost-setup-<version>-windows-arm64.exe` in the release workflow. Both installers are per-user under `%LOCALAPPDATA%\Programs\A-L-L-A-H\AGY Host` with `PrivilegesRequired=lowest`. The release enforces: if `WINDOWS_SIGNING_PFX_B64` / `WINDOWS_SIGNING_PFX_PASSWORD` are absent, the installers are still compiled and validated but the sign/cosign/publish steps are skipped — an unsigned installer is never uploaded — and the run reports a `::warning::` instead of failing the release. All uploads use the immutable-gate preflight (no `--clobber`, hash-compare on re-execute).
+**No installer `.exe` is published in v1.3.0.** The Windows signing secrets are not configured, so the release workflow compiles and validates the Inno Setup script but skips installer signing and publishing; an unsigned installer is never uploaded. Install from a verified archive as shown above. When signing is configured, per-user installers are published for amd64 and arm64 under `%LOCALAPPDATA%\Programs\A-L-L-A-H\AGY Host` with `PrivilegesRequired=lowest`.
 
 ### Build from source
 
@@ -96,7 +128,7 @@ Produce release-shaped binaries with `-trimpath -ldflags "-s -w -H=windowsgui"` 
 | Binary | Purpose | State |
 |---|---|---|
 | `agy-host.exe` | Tray icon, context menu, embedded loopback WebHost | Shipped |
-| `agy-hostd.exe` | Per-user daemon: radar, scheduler, reports, audit | Shipped |
+| `agy-hostd.exe` | Daemon entrypoint: runs the radar, scheduler, report generator, and audit log when started on its own | Shipped |
 | `agy-hostctl.exe` | `doctor` (config + audit-chain check) and `mcp` capability listing | Shipped |
 
 ---
@@ -110,7 +142,7 @@ Produce release-shaped binaries with `-trimpath -ldflags "-s -w -H=windowsgui"` 
                     │  └── WebHost 127.0.0.1:<port>    │
                     │        /chat /integrations       │
                     │        /approvals /report        │
-                    │        /settings /mesh           │
+                    │        /settings /mesh /doctor   │
                     │        CSRF + same-origin gate   │
                     └───────────────┬──────────────────┘
                                     │ in-process wiring
@@ -127,7 +159,7 @@ Produce release-shaped binaries with `-trimpath -ldflags "-s -w -H=windowsgui"` 
         ┌───────────────────────────┼───────────────────────────┐
         ▼                           ▼                           ▼
    Magpie :3425               TaskOS :4550               Ollama :11434
-                                                       LM Studio :1234
+                                                        LM Studio :1234
 ```
 
 The tray process hosts the UI and the daemon subsystems. The named-pipe split between `agy-host.exe` and `agy-hostd.exe` is scaffolded (`internal/ipc`) but not live, so there is no privilege boundary between tray and daemon yet.
@@ -139,14 +171,13 @@ The tray process hosts the UI and the daemon subsystems. The named-pipe split be
 ```text
 config\config.json     configuration, schema v2 (fail-closed on load)
 audit\                 hash-linked JSONL audit trail
-state\                 discovery state + replay.json nonce store
+state\                 discovery state, replay.json, kill-switch state, chat-history.jsonl
 reports\               generated YYYY-MM-DD reports
 quarantine\            rollback manifests
 logs\                  rotating logs
-agy-host.db            local SQLite: approval/job history
 ```
 
-Created on first run by `config.Migrate()`.
+Created on first run by `config.Migrate()`. Chat history stores session metadata only, not message text.
 
 ---
 
@@ -178,7 +209,7 @@ Created on first run by `config.Migrate()`.
 Toggling it is a **Tier 2** action and runs in two steps:
 
 1. **Request** — the settings page posts the desired state and receives a signed plan with an ID, plan hash, and expiry.
-2. **Approve** — you type the literal string `CONFIRM` and apply. The server verifies the plan, requested state, nonce, and confirmation, then persists the change and clears the replay entry.
+2. **Approve** — you type the literal string `CONFIRM` and apply. The server verifies the plan, requested state, nonce, and confirmation, then persists the change.
 
 A bare `{active: true}` request with no plan is rejected. If the replay store is corrupt or unwritable, the endpoint returns a 5xx rather than pretending the request was a replay.
 
@@ -217,6 +248,7 @@ A bare `{active: true}` request with no plan is rejected. If the replay store is
 - The model picker is populated from the provider catalogue (`/api/chat/models`); providers that expose no catalogue fall back to their configured default.
 - Non-loopback base URLs are rejected outright; HTTPS, userinfo, query strings, and fragments are refused.
 - Sensitive paths and tokens are redacted before the prompt leaves the process.
+- Session metadata is capped at 50 records and can be deleted from Settings → Chat History. Message text is not persisted.
 
 ---
 
@@ -233,7 +265,7 @@ Runs at startup, every `discovery.interval`, on resume/network change, and on de
 
 Warnings surfaced include: a provider bound to a non-loopback address, TaskOS port mismatch or stale PID, and a Run key present without a corresponding scheduled task.
 
-The integrations page renders name, status, port, and version per service. A polish batch adding latency, TaskOS facts, and refresh controls follows in the next release.
+The integrations page renders name, status, port, version, PID, owner, models, TaskOS facts, latency information, and a refresh control.
 
 ---
 
@@ -273,7 +305,7 @@ The schedule is a cron expression with up to 30 minutes of jitter. The report pa
 
 ## Notifications
 
-Native Windows notifications are implemented with a message-only window and `Shell_NotifyIconW` balloon tips. The host notifies on a ready daily report, a pending approval, and a kill-switch state change; each send is recorded in the audit log. If the notification subsystem is unavailable, the host degrades gracefully and the tray/text UI remains the reliable cue.
+Native Windows notifications are implemented with a message-only window and `Shell_NotifyIconW` balloon tips. They are **off by default** and opt-in with `AGY_HOST_TOASTS=1`. The host notifies on a ready daily report, a pending approval, and a kill-switch state change; each send is recorded in the audit log. If the notification subsystem is unavailable, the host degrades gracefully and the tray/text UI remains the reliable cue.
 
 ---
 
@@ -287,16 +319,17 @@ Implemented: per-status icon silhouettes and approval-count badges on the tray, 
 
 ## Known limitations
 
-| # | Limitation | Workaround |
+| # | Limitation | Detail / workaround |
 |---|---|---|
-| 1 | Windows notification delivery depends on the local notification subsystem | Watch the tray icon / open the page |
-| 2 | Chat history stores metadata only; no cancel-all control | Send a new message or use Stop; keep your own notes for conversation text |
-| 3 | Named-pipe IPC is scaffold only; peer-SID check is a stub | Tray and daemon share one process, no privilege split |
-| 4 | The published installer is unsigned | Verify `checksums.txt`, or install from the archive |
-| 5 | Settings backend, quiet-hours, autostart, and update-channel controls are informational/disabled | Edit `config\config.json`; autostart is installer opt-in only — the app never writes a Run key |
-| 6 | Tray status uses distinct silhouettes and tooltips | Hover for the text cue if needed |
-| 7 | Theme supports system/light/dark, forced-colors, and reduced-motion | Choose under Settings → Theme |
-| 8 | Doctor page is read-only; full chain verification needs the CLI | Run `agy-hostctl doctor` in a terminal |
+| 1 | Windows toast delivery depends on the local notification subsystem | Toasts are opt-in via `AGY_HOST_TOASTS`; watch the tray icon and the relevant page if they do not appear. |
+| 2 | Chat history stores metadata only; no cancel-all control | Send a new message or use **Stop**; keep your own notes for conversation text. |
+| 3 | Named-pipe IPC is scaffold only; peer-SID check is a stub | Tray and daemon share one process, so there is no privilege split yet. |
+| 4 | No installer `.exe` is published in v1.3.0 | Windows signing secrets are absent; install from the verified archive. |
+| 5 | Settings backend, quiet-hours, autostart, and update-channel controls are informational/disabled | Edit `config\config.json`; the app never writes a Run key, and the current installer has no autostart task. |
+| 6 | The Mesh page is reserved | Loopback-only registry records exist, but no dialer or listener is shipped. |
+| 7 | Doctor page is read-only; full chain verification needs the CLI | Run `agy-hostctl doctor` in a terminal. |
+| 8 | v1.3.0 writes chat history to the legacy spaced folder | Later builds migrate it to `%LOCALAPPDATA%\agy-host\state\` and leave the old file intact. |
+| 9 | Published v1.3.0 archives predate two startup fixes | Use a later build or the latest source if you hit a startup failure; see [CHANGELOG.md](CHANGELOG.md). |
 
 ---
 
@@ -309,9 +342,9 @@ dev push → CI green → promote-dev-to-main → main push → release.yml
 
 Every commit promoted to `main` produces a release with archives, `checksums.txt`, a sigstore signature over the checksums, and SBOMs — no manual approval step. CI runs unit tests on Windows and Linux, the race detector, `go vet`, `gofmt`, adversarial and accessibility suites, determinism checks, `docker-validate`, and coverage gates (total ≥ 50 %, security ≥ 60 %, update ≥ 70 %).
 
-The release workflow also builds `mw-agyhost-setup-<version>-windows-amd64.exe` (Inno Setup, per-user) and uploads it beside the archives. A separate `windows-installer-validate` gate compiles the script on every dev push so a broken installer blocks promotion instead of shipping unnoticed.
+The release workflow also builds per-architecture Inno Setup installers and validates the script on dev pushes, but publishes an installer only when Windows signing is configured. See [Known limitations](#-known-limitations) for v1.3.0.
 
-`CHANGELOG.md` is the authoritative release history; `docs/production-release-evidence.md` holds the verification trail.
+`CHANGELOG.md` is the authoritative release history; [Production Release Evidence](docs/production-release-evidence.md) holds the verification trail.
 
 ---
 
@@ -319,13 +352,16 @@ The release workflow also builds `mw-agyhost-setup-<version>-windows-amd64.exe` 
 
 | Document | Description |
 |---|---|
-| [User Guide](docs/USER-GUIDE.md) | Task-oriented end-user manual |
+| [Manual](docs/manual/00-overview.md) | Plain-English start here: install, run, features, troubleshooting, privacy |
+| [Docs index](docs/README.md) | All documentation in one place |
+| [Deep Technical User Guide](docs/USER-GUIDE.md) | Config reference, safety model, audit chain, CLI |
+| [Product brief](docs/product/README.md) | Positioning, target users, competitive frame |
+| [API](docs/api/README.md) | Loopback WebHost and CLI surface |
 | [Architecture](docs/architecture/README.md) | System design and boundaries |
-| [API](docs/api/README.md) | HTTP surface reference |
 | [Deployment](docs/deployment/README.md) | Install, packaging, service mode |
-| [Product](docs/product/README.md) | Vision and roadmap |
 | [Production Release Evidence](docs/production-release-evidence.md) | Verification trail |
 | [Changelog](CHANGELOG.md) | Release history |
+| [Support](SUPPORT.md) | How to ask for help |
 | [Contributing](CONTRIBUTING.md) | Development workflow |
 | [Security Policy](SECURITY.md) | Vulnerability reporting |
 
@@ -343,9 +379,8 @@ The release workflow also builds `mw-agyhost-setup-<version>-windows-amd64.exe` 
 
 ## License
 
-See [LICENSE](LICENSE) for the terms that apply to this repository.
+MIT — see [LICENSE](LICENSE) for the terms that apply to this repository.
 
 ---
 
 *AGY Host Assistant — local-first host stewardship for Windows. Read-only by default, auditable by design.*
-

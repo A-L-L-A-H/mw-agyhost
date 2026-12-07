@@ -412,10 +412,27 @@ func (r *Radar) scanOnce() {
 	_ = r.Save()
 }
 
-func isLoopbackPort(port int) bool { return true }
+// loopbackHost is the ONLY host the radar ever dials. Every probe builds its
+// address from this constant, so the loopback-only guarantee is structural.
+const loopbackHost = "127.0.0.1"
+
+// isLoopbackPort reports whether a port may be probed under the loopback-only
+// policy. It rejects ports outside the valid TCP range and verifies that the
+// host the radar would actually dial resolves to a loopback address, so the
+// policy can never silently degrade into a non-loopback dial.
+func isLoopbackPort(port int) bool {
+	if port < 1 || port > 65535 {
+		return false
+	}
+	addr, err := net.ResolveIPAddr("ip", loopbackHost)
+	if err != nil || addr.IP == nil {
+		return false
+	}
+	return addr.IP.IsLoopback()
+}
 
 func probePort(port int, name string) (ServiceInfo, bool) {
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	addr := fmt.Sprintf("%s:%d", loopbackHost, port)
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
@@ -466,7 +483,7 @@ func probePort(port int, name string) (ServiceInfo, bool) {
 // The timeout is bounded so a hung local service can never stall a scan, but it
 // is generous enough for the Magpie catalogue, whose /v1/models body is ~1 MB.
 func httpGetJSON(port int, path string, dst any) error {
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	addr := fmt.Sprintf("%s:%d", loopbackHost, port)
 	client := &http.Client{Timeout: 750 * time.Millisecond}
 	url := fmt.Sprintf("http://%s%s", addr, path)
 	req, err := http.NewRequest(http.MethodGet, url, nil)

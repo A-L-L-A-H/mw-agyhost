@@ -153,6 +153,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -162,34 +163,174 @@ jobs:
         with:
           go-version: '1.27'
           cache: true
+
+      # ---- P2: build and stage amd64 and arm64 binaries separately ----
       - name: Build release binaries (amd64)
         env:
           CGO_ENABLED: '0'
         run: |
           $ver = "${{ needs.release-please.outputs.tag_name }}".TrimStart('v')
-          New-Item -ItemType Directory -Force -Path dist\stage | Out-Null
-          foreach ($cmd in @('agy-host','agy-hostd','agy-hostctl','agy-host-elevated')) {
-            go build -trimpath -ldflags "-s -w -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Version=$ver -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Commit=${{ github.sha }} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.BuildTime=${{ github.event.repository.updated_at }}" -o "dist\stage\$cmd.exe" "./cmd/$cmd"
+          New-Item -ItemType Directory -Force -Path dist\stage-amd64 | Out-Null
+          foreach ($cmd in @('agy-host','agy-hostd','agy-hostctl')) {
+            go build -trimpath -ldflags "-s -w -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Version=$ver -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Commit=${{ github.sha }} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.BuildTime=${{ github.event.repository.updated_at }}" -o "dist\stage-amd64\$cmd.exe" "./cmd/$cmd"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          (Get-FileHash dist\stage\*.exe -Algorithm SHA256) | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content dist\stage\checksums.txt
+      - name: Build release binaries (arm64)
+        env:
+          CGO_ENABLED: '0'
+          GOARCH: arm64
+        run: |
+          $ver = "${{ needs.release-please.outputs.tag_name }}".TrimStart('v')
+          New-Item -ItemType Directory -Force -Path dist\stage-arm64 | Out-Null
+          foreach ($cmd in @('agy-host','agy-hostd','agy-hostctl')) {
+            go build -trimpath -ldflags "-s -w -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Version=$ver -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Commit=${{ github.sha }} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.BuildTime=${{ github.event.repository.updated_at }}" -o "dist\stage-arm64\$cmd.exe" "./cmd/$cmd"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Compute staged checksums
+        run: |
+          (Get-FileHash dist\stage-amd64\*.exe -Algorithm SHA256) | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content dist\stage-amd64\checksums.txt
+          (Get-FileHash dist\stage-arm64\*.exe -Algorithm SHA256) | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content dist\stage-arm64\checksums.txt
+
+      # ---- P2: compile per-arch installers ----
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
-      - name: Compile installer (Inno Setup)
+      - name: Compile installer (amd64, Inno Setup)
         shell: pwsh
         run: |
           $ver = "${{ needs.release-please.outputs.tag_name }}".TrimStart('v')
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/DSourceDir=$((Get-Location).Path)\dist\stage" deploy\inno\agyhost.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/DMyArch=amd64" "/DSourceDir=$((Get-Location).Path)\dist\stage-amd64" deploy\inno\agyhost.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Upload installer to GitHub Release
+      - name: Compile installer (arm64, Inno Setup)
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.release-please.outputs.tag_name }}".TrimStart('v')
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/DMyArch=arm64" "/DSourceDir=$((Get-Location).Path)\dist\stage-arm64" deploy\inno\agyhost.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # ---- P3: signing enforcement (fail closed) ----
+      - name: Sign and verify installers (fail closed)
+        id: sign
+        env:
+          WINDOWS_SIGNING_PFX_B64: ${{ secrets.WINDOWS_SIGNING_PFX_B64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = "${{ needs.release-please.outputs.tag_name }}".TrimStart('v')
+          $installerExe = @(
+            "dist\mw-agyhost-setup-$ver-windows-amd64.exe",
+            "dist\mw-agyhost-setup-$ver-windows-arm64.exe"
+          )
+          foreach ($exe in $installerExe) {
+            if (-not (Test-Path $exe)) {
+              Write-Host "::error::expected installer missing: $exe"
+              exit 1
+            }
+          }
+          if ([string]::IsNullOrEmpty($env:WINDOWS_SIGNING_PFX_B64) -or [string]::IsNullOrEmpty($env:WINDOWS_SIGNING_PFX_PASSWORD)) {
+            Write-Host "::error::WINDOWS_SIGNING_PFX_B64 / WINDOWS_SIGNING_PFX_PASSWORD are not configured; refusing to publish installers (fail closed)"
+            exit 1
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX_B64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) {
+            Write-Host "::error::signtool.exe not found in Windows SDK"
+            exit 1
+          }
+          foreach ($exe in $installerExe) {
+            & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfxPath /p $env:WINDOWS_SIGNING_PFX_PASSWORD $exe
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::signtool sign failed for $exe"
+              exit 1
+            }
+            & $signtool.FullName verify /pa /q $exe
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::signtool verify /pa failed for $exe"
+              exit 1
+            }
+            Write-Host "signed and verified: $exe"
+          }
+          Remove-Item $pfxPath -Force
+
+      # ---- P7: cosign keyless sign the installer checksums ----
+      - uses: sigstore/cosign-installer@3454372f43399081ed03b604cb2d021dabca52bb # v3.8.2
+      - name: Build installer checksums manifest and sign (keyless)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = "${{ needs.release-please.outputs.tag_name }}".TrimStart('v')
+          $files = @(
+            "dist\mw-agyhost-setup-$ver-windows-amd64.exe",
+            "dist\mw-agyhost-setup-$ver-windows-arm64.exe"
+          )
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+            "$h  $(Split-Path $f -Leaf)"
+          }
+          $lines | Set-Content dist\installer-checksums.txt
+          cosign sign-blob --bundle dist\installer-checksums.txt.sigstore.json --yes dist\installer-checksums.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cosign verify-blob --bundle dist\installer-checksums.txt.sigstore.json `
+            --certificate-identity-regexp '^https://github.com/A-L-L-A-H/mw-agyhost/.github/workflows/release.yml@refs/heads/main$' `
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com `
+            dist\installer-checksums.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # ---- P4: immutable upload: no --clobber, preflight hash compare ----
+      - name: Publish installers and checksums (immutable upload)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        shell: pwsh
         run: |
-          $ver = "${{ needs.release-please.outputs.tag_name }}".TrimStart('v')
-          $tag = "${{ needs.release-please.outputs.tag_name }}"
-          $exe = "dist\mw-agyhost-setup-$ver-windows-amd64.exe"
-          gh release upload $tag $exe --clobber
+          $ErrorActionPreference = 'Stop'
+          $ver = "${{ env.TAG }}".TrimStart('v')
+          $assets = @(
+            "dist\mw-agyhost-setup-$ver-windows-amd64.exe",
+            "dist\mw-agyhost-setup-$ver-windows-arm64.exe",
+            "dist\installer-checksums.txt",
+            "dist\installer-checksums.txt.sigstore.json"
+          )
+          foreach ($f in $assets) {
+            if (-not (Test-Path $f)) {
+              Write-Host "::error::asset missing before upload: $f"
+              exit 1
+            }
+          }
+          # Preflight: list existing release assets and fail on any
+          # name collision or hash mismatch. Never overwrite (--clobber
+          # is NOT used): an existing asset is either byte-identical
+          # (no-op, skipped) or different (hard failure).
+          $existing = gh release view $TAG --json assets --jq '.assets[].name'
+          foreach ($f in $assets) {
+            $name = Split-Path $f -Leaf
+            $localHash = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+            if ($existing -contains $name) {
+              $tmp = Join-Path $env:RUNNER_TEMP $name
+              gh release download $TAG --pattern $name --output $tmp
+              if ($LASTEXITCODE -ne 0) {
+                Write-Host "::error::failed to download existing asset $name for comparison"
+                exit 1
+              }
+              $remoteHash = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower()
+              Remove-Item $tmp -Force
+              if ($localHash -ne $remoteHash) {
+                Write-Host "::error::immutable upload violated: release asset $name exists with a different hash (local=$localHash remote=$remoteHash)"
+                exit 1
+              }
+              Write-Host "asset $name already present and byte-identical; skipping (no-op)"
+            } else {
+              gh release upload $TAG $f
+              if ($LASTEXITCODE -ne 0) {
+                Write-Host "::error::gh release upload failed for $name"
+                exit 1
+              }
+              Write-Host "uploaded: $name"
+            }
+          }
 
   goreleaser-backfill:
     if: github.event_name == 'workflow_dispatch'

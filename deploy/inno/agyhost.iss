@@ -1,13 +1,17 @@
 #pragma explicittypes
 
-; Build with Inno Setup 6 (64-bit). Stage these files in SourceDir:
-;   agy-host.exe, agy-hostd.exe, agy-hostctl.exe, checksums.txt
-;   ISCC.exe /DAppVersion=1.2.1 /DSourceDir="C:\release\windows_amd64" deploy\inno\agyhost.iss
+; Build with Inno Setup 6 (64-bit). Stage per-architecture binaries in SourceDir:
+;   amd64: ISCC.exe /DAppVersion=1.2.1 /DMyArch=amd64 /DSourceDir="C:\release\windows_amd64" deploy\inno\agyhost.iss
+;   arm64: ISCC.exe /DAppVersion=1.2.1 /DMyArch=arm64 /DSourceDir="C:\release\windows_arm64" deploy\inno\agyhost.iss
+; Never mix architectures in one SourceDir — each arch is compiled separately.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\dist"
+#endif
+#ifndef MyArch
+  #define MyArch "amd64"
 #endif
 
 [Setup]
@@ -20,15 +24,20 @@ AppSupportURL=https://github.com/A-L-L-A-H/mw-agyhost/issues
 DefaultDirName={localappdata}\Programs\A-L-L-A-H\AGY Host
 DefaultGroupName=A-L-L-A-H AGY Host
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64
-ArchitecturesInstallIn64BitMode=x64
+#if MyArch == "arm64"
+  ArchitecturesAllowed=arm64
+  ArchitecturesInstallIn64BitMode=arm64
+#else
+  ArchitecturesAllowed=x64
+  ArchitecturesInstallIn64BitMode=x64
+#endif
 DisableProgramGroupPage=yes
 CloseApplications=yes
 CloseApplicationsFilter=agy-host.exe,agy-hostd.exe,agy-hostctl.exe
 RestartApplications=no
 UninstallDisplayIcon={app}\agy-host.exe
 OutputDir=..\..\dist
-OutputBaseFilename=mw-agyhost-setup-{#AppVersion}-windows-amd64
+OutputBaseFilename=mw-agyhost-setup-{#AppVersion}-windows-{#MyArch}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

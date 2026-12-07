@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // chatSessionMgr manages read/write of chat session history via JSONL.
@@ -25,44 +26,60 @@ func (m *chatSessionMgr) Start(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	sessions := LoadSessions()
-	m.sessions = sessions
-	fmt.Printf("[webhost] Loaded %d chat sessions from JSONL\n", len(sessions))
+	m.sessions = LoadSessions()
+	fmt.Printf("[webhost] Loaded %d chat sessions from JSONL\n", len(m.sessions))
 	return nil
 }
 
-// Stop persists any in-memory changes to the JSONL history file.
-// Currently a no-op since AppendSession writes immediately, but kept for symmetry.
+// Stop persists any in-memory changes to the JSONL history file. AddSession
+// writes immediately, so this only exists for symmetry with Start.
 func (m *chatSessionMgr) Stop() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Persist in-memory sessions (currently no in-memory-only additions)
-	return nil
+	return rewriteHistoryFile(m.sessions)
 }
 
 // Sessions returns a read-only snapshot of the current chat sessions.
 func (m *chatSessionMgr) Sessions() []Session {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Return a copy to avoid data race
 	out := make([]Session, len(m.sessions))
 	copy(out, m.sessions)
 	return out
 }
 
-// AddSession appends a new session and persists it immediately.
+// AddSession upserts a chat session and persists it immediately. Reusing the
+// page's conversation ID updates one entry per conversation instead of adding
+// an entry per message; a new ID appends and trims to maxChatSessions.
 func (m *chatSessionMgr) AddSession(conf Session) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Append via the standalone helper (which writes to JSONL)
-	if err := AppendSession(conf); err != nil {
-		return err
+	now := time.Now().Format(time.RFC3339)
+	if conf.CreatedAt == "" {
+		conf.CreatedAt = now
 	}
+	conf.LastAccessed = now
+	// Redact before the value reaches either the in-memory snapshot the API
+	// serves or the JSONL file.
+	conf.Model = RedactSecretValues(conf.Model)
+	conf.URL = RedactSecretValues(conf.URL)
 
-	// Update in-memory cache
-	m.sessions = append(m.sessions, conf)
-	return nil
+	replaced := false
+	for i := range m.sessions {
+		if m.sessions[i].ConversationID == conf.ConversationID {
+			m.sessions[i] = conf
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		m.sessions = append(m.sessions, conf)
+	}
+	if len(m.sessions) > maxChatSessions {
+		m.sessions = m.sessions[len(m.sessions)-maxChatSessions:]
+	}
+	return rewriteHistoryFile(m.sessions)
 }
 
 // RemoveSession removes a session by conversation ID.
@@ -70,8 +87,7 @@ func (m *chatSessionMgr) RemoveSession(conversationID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Filter out the session with matching ID
-	var filtered []Session
+	filtered := make([]Session, 0, len(m.sessions))
 	for _, s := range m.sessions {
 		if s.ConversationID != conversationID {
 			filtered = append(filtered, s)
@@ -79,22 +95,19 @@ func (m *chatSessionMgr) RemoveSession(conversationID string) error {
 	}
 	m.sessions = filtered
 
-	// Re-persist the reduced set
-	// For simplicity, rewrite the entire file (small N)
 	if err := rewriteHistoryFile(m.sessions); err != nil {
-		// Log but don't fail — the in-memory state is still valid
-		fmt.Printf("[webhost] warning: failed to re-persist sessions: %v\n", err)
-		return nil
+		// The in-memory state is already correct; report the persistence
+		// failure to the caller instead of pretending the delete succeeded.
+		return fmt.Errorf("persist chat history: %w", err)
 	}
-
 	return nil
 }
 
-// rewriteHistoryFile rewrites the JSONL history file from a slice of sessions.
+// rewriteHistoryFile rewrites the JSONL history file from a slice of sessions,
+// redacting credential-looking values on the way out.
 func rewriteHistoryFile(sessions []Session) error {
 	fpath := chatHistoryFile()
-	dir := filepath.Dir(fpath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(fpath), 0o700); err != nil {
 		return fmt.Errorf("create chat history dir: %w", err)
 	}
 
@@ -106,10 +119,18 @@ func rewriteHistoryFile(sessions []Session) error {
 
 	w := bufio.NewWriter(f)
 	for _, s := range sessions {
-		b, _ := json.Marshal(s)
-		w.Write(b)
-		w.WriteByte('\n')
+		s.Model = RedactSecretValues(s.Model)
+		s.URL = RedactSecretValues(s.URL)
+		b, err := json.Marshal(s)
+		if err != nil {
+			return fmt.Errorf("encode chat session: %w", err)
+		}
+		if _, err := w.Write(b); err != nil {
+			return fmt.Errorf("write chat session: %w", err)
+		}
+		if err := w.WriteByte('\n'); err != nil {
+			return fmt.Errorf("write chat session terminator: %w", err)
+		}
 	}
-	w.Flush()
-	return nil
+	return w.Flush()
 }

@@ -58,6 +58,24 @@ func DefaultProviders() []ProviderConfig {
 	}
 }
 
+// ProviderSummary is a secret-free description of the primary provider. It is
+// used for diagnostics (backend and port labels in the UI), never for egress.
+type ProviderSummary struct {
+	Name    string
+	BaseURL string
+	Model   string
+}
+
+// PrimaryProvider reports the first configured provider. API keys are
+// deliberately not part of the summary.
+func (c *Client) PrimaryProvider() ProviderSummary {
+	if c == nil || len(c.providers) == 0 {
+		return ProviderSummary{}
+	}
+	p := c.providers[0]
+	return ProviderSummary{Name: p.Name, BaseURL: p.BaseURL, Model: p.Model}
+}
+
 // endpointLadder is the ordered fallback list of chat endpoints tried for
 // every provider. All endpoints are read-only from the host-assistant's
 // perspective: they only generate completions, they never mutate state.

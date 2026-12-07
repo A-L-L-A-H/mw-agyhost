@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Chat Â· AGY Host</title>
+<title>Chat · AGY Host</title>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body data-page="chat" data-csrf-token="__AGY_CSRF_TOKEN__">
@@ -16,12 +16,18 @@
 <select id="model-picker" name="model" aria-describedby="model-status">
 <option value="">Default local model</option>
 </select>
-<p id="model-status" class="muted" role="status" aria-live="polite">Loading local model catalogueâ€¦</p>
+<p id="model-status" class="muted" role="status" aria-live="polite">Loading local model catalogue…</p>
 <label for="chat-input">Message</label>
 <textarea id="chat-input" name="message" rows="4" required></textarea>
 <button id="chat-send" type="submit">Send</button>
 <button id="chat-stop" type="button" hidden aria-label="Stop generating the current response">Stop</button>
+<button id="chat-new" type="button">New conversation</button>
 </form>
+<section aria-labelledby="chat-sessions-heading">
+<h2 id="chat-sessions-heading">Recent conversations</h2>
+<p id="chat-sessions-feedback" class="muted" role="status" aria-live="polite">Loading saved conversations…</p>
+<ul id="chat-sessions" class="cards" role="list" aria-label="Saved chat sessions"></ul>
+</section>
 <section aria-labelledby="chat-output-heading">
 <h2 id="chat-output-heading">Conversation</h2>
 <p id="chat-feedback" class="muted" role="status" aria-live="polite">Ready.</p>

@@ -161,7 +161,7 @@ func main() {
 		tray.ActionApprovals:    func() { app.OpenURL(host.web.Addr() + "/approvals") },
 		tray.ActionReport:       func() { app.OpenURL(host.web.Addr() + "/report") },
 		tray.ActionSettings:     func() { app.OpenURL(host.web.Addr() + "/settings") },
-		tray.ActionDoctor:       func() { app.OpenURL(host.web.Addr() + "/settings") },
+		tray.ActionDoctor:       func() { app.OpenURL(host.web.Addr() + "/doctor") },
 		tray.ActionQuit:         cancel,
 	}
 	for _, action := range app.Menu().Actions() {

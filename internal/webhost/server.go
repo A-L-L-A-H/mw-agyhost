@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -473,6 +474,63 @@ type chatRequest struct {
 	// catalogue. It only changes the request body sent to an already
 	// validated loopback provider; it never changes the destination.
 	Model string `json:"model,omitempty"`
+	// ConversationID lets the page keep one history entry per conversation
+	// instead of one per message. It is only a history key, never a path or
+	// a provider selector; chatConversationID validates it.
+	ConversationID string `json:"conversation_id,omitempty"`
+}
+
+// chatConversationID validates a client-supplied conversation identifier and
+// falls back to a fresh random one. Allowed characters keep it safe to use as
+// a JSONL key and as a DOM attribute value on the client.
+func chatConversationID(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && len(raw) <= 64 {
+		valid := true
+		for _, r := range raw {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return raw
+		}
+	}
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("session-%d", time.Now().UnixNano())
+	}
+	return fmt.Sprintf("%x", buf)
+}
+
+// recordChatSession stores a redacted session entry after a completed chat
+// exchange. History is best-effort: a failure is reported on stderr but never
+// turns a successful response into an error.
+func (s *Server) recordChatSession(conversationID, selectedModel string) {
+	if s.chat == nil {
+		return
+	}
+	summary := s.chat.PrimaryProvider()
+	model := selectedModel
+	if model == "" {
+		model = summary.Model
+	}
+	port := 0
+	if u, err := url.Parse(summary.BaseURL); err == nil {
+		if p, err := strconv.Atoi(u.Port()); err == nil {
+			port = p
+		}
+	}
+	if err := DefaultChatSessionMgr.AddSession(Session{
+		ConversationID: conversationID,
+		Model:          model,
+		Backend:        summary.Name,
+		URL:            summary.BaseURL,
+		Port:           port,
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "[webhost] warning: chat session history not saved: %v\n", err)
+	}
 }
 
 // handleChatModels returns the local model catalogue used by the chat model
@@ -544,6 +602,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	proposal, err := chat.ParseProposal(chat.WrapUntrusted(final.String()))
 	if err == nil && chat.IsReadOnlyAllowed(proposal.Capability) && chat.RejectShellProposals(proposal) == nil {
 		_, _ = w.Write([]byte("\n\n[read-only tool allowed: " + proposal.Capability + "]"))
+	}
+	if final.Len() > 0 {
+		s.recordChatSession(chatConversationID(req.ConversationID), req.Model)
 	}
 }
 

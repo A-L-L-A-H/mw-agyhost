@@ -1,17 +1,19 @@
 package webhost
 
 import (
-	"bufio"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
-	"sync"
-	"time"
 )
 
-// Session represents a chat model configuration and state.
+// maxChatSessions caps the on-disk history so a long-lived install cannot grow
+// the JSONL file without bound. Oldest entries are dropped first.
+const maxChatSessions = 50
+
+// Session represents one chat conversation: the model configuration that was
+// used plus the timestamps the UI displays. Message text is never stored.
 type Session struct {
 	ConversationID string `json:"conversation_id"`
 	Model          string `json:"model"`
@@ -22,10 +24,6 @@ type Session struct {
 	CreatedAt      string `json:"created_at"`
 	LastAccessed   string `json:"last_accessed"`
 }
-
-var (
-	historyMu sync.Mutex
-)
 
 func chatHistoryFile() string {
 	home := os.Getenv("LOCALAPPDATA")
@@ -38,74 +36,11 @@ func chatHistoryFile() string {
 	return filepath.Join(home, "AGY Host", "state", "chat-history.jsonl")
 }
 
-// AppendSession appends a new chat session entry to the JSONL history file.
-// The entry is capped by removing oldest entries if count exceeds maxSessions.
-func AppendSession(conf Session) error {
-	fpath := chatHistoryFile()
-
-	// Ensure directory exists
-	dir := filepath.Dir(fpath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create chat history dir: %w", err)
-	}
-
-	historyMu.Lock()
-	defer historyMu.Unlock()
-
-	// Read existing entries
-	var entries []Session
-	f, err := os.Open(fpath)
-	if err == nil {
-		dec := json.NewDecoder(f)
-		for {
-			var s Session
-			if err := dec.Decode(&s); err != nil {
-				break
-			}
-			entries = append(entries, s)
-		}
-		f.Close()
-	}
-
-	// Set timestamp
-	now := time.Now().Format(time.RFC3339)
-	conf.CreatedAt = now
-	conf.LastAccessed = now
-
-	entries = append(entries, conf)
-
-	// Cap at maxSessions (e.g., 50), drop oldest
-	const maxSessions = 50
-	if len(entries) > maxSessions {
-		entries = entries[len(entries)-maxSessions:]
-	}
-
-	// Write back
-	f, err = os.Create(fpath)
-	if err != nil {
-		return fmt.Errorf("create chat history file: %w", err)
-	}
-	defer f.Close()
-
-	w := bufio.NewWriter(f)
-	for _, e := range entries {
-		// Redact secrets before writing
-		e.Model = RedactSecretValues(e.Model)
-		e.URL = RedactSecretValues(e.URL)
-
-		b, _ := json.Marshal(e)
-		w.Write(b)
-		w.WriteByte('\n')
-	}
-	w.Flush()
-	return nil
-}
-
-// LoadSessions reads all chat session entries from the JSONL history file.
+// LoadSessions reads all chat session entries from the JSONL history file. A
+// missing or corrupted file yields the entries decoded so far, never an error:
+// history is a convenience, not a correctness requirement.
 func LoadSessions() []Session {
-	fpath := chatHistoryFile()
-
-	f, err := os.Open(fpath)
+	f, err := os.Open(chatHistoryFile())
 	if err != nil {
 		return nil
 	}
@@ -123,25 +58,23 @@ func LoadSessions() []Session {
 	return entries
 }
 
-// RedactSecretValues removes sensitive-looking keys from a string.
-// Used before writing session data to disk.
+var (
+	// secretAssignment matches key/value pairs whose key names a credential in
+	// URLs (?token=abc), JSON ("api_key":"abc") and CLI-style (password=abc).
+	// The optional quotes around the separator are captured so the output keeps
+	// valid JSON quoting while only the value is replaced.
+	secretAssignment = regexp.MustCompile(`(?i)\b(token|secret|password|api[_-]?key|access[_-]?key)\b("?\s*[=:]\s*"?)([^"&\s,;}]+)`)
+	// bearerToken matches a "Bearer <token>" credential, with or without a key.
+	bearerToken = regexp.MustCompile(`(?i)\bbearer(?:\s+|[=:]\s*)[A-Za-z0-9._~+/=-]+`)
+)
+
+// RedactSecretValues removes credential-looking values from a string before it
+// is written to the session history. The key is preserved so the entry stays
+// diagnosable; only the value is replaced.
 func RedactSecretValues(data string) string {
-	// Simple heuristic: replace values that look like tokens/keys
-	// In production, use a proper secrets scanning library.
-	replace := map[string]string{
-		"token":     "[REDACTED]",
-		"secret":    "[REDACTED]",
-		"password":  "[REDACTED]",
-		"api_key":   "[REDACTED]",
-		"apikey":    "[REDACTED]",
-		"accesskey": "[REDACTED]",
+	if strings.TrimSpace(data) == "" {
+		return data
 	}
-	lower := strings.ToLower(data)
-	for k, v := range replace {
-		if strings.Contains(lower, k) {
-			// Replace the value portion after the key
-			data = strings.ReplaceAll(data, k, v)
-		}
-	}
-	return data
+	redacted := bearerToken.ReplaceAllString(data, "Bearer [REDACTED]")
+	return secretAssignment.ReplaceAllString(redacted, "${1}${2}[REDACTED]")
 }

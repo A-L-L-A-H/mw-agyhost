@@ -58,11 +58,11 @@ The four binaries land in the repository root. Only `agy-host.exe`, `agy-hostd.e
 | Colour | Meaning |
 |---|---|
 | Green | Healthy — services reachable, nothing pending |
-| Amber | Approval(s) pending |
-| Red | Kill switch engaged or a critical service down |
+| Amber | Approval(s) pending — distinct ring-and-dot silhouette; a small badge shows the count |
+| Red | Kill switch engaged — square-with-stop-bar silhouette, or a critical service down (triangle silhouette) |
 | Grey | Unknown / starting |
 
-**Accessibility note:** the five icons are identical solid circles that differ only by colour. At small tray sizes, or if you are colour-blind, hover the icon — the tooltip text ("AGY Host — Healthy", "AGY Host — N approval(s) pending", "AGY Host — Kill Switch Engaged") is the reliable cue.
+**Accessibility note:** the tray states now use distinct silhouettes (solid disk, ring-with-dot, triangle, stop-bar square, hollow ring) rather than colour alone, and approvals add a count badge. The tooltip text ("AGY Host — Healthy", "AGY Host — N approval(s) pending", "AGY Host — Kill Switch Engaged") remains available as a text cue.
 
 ---
 
@@ -77,7 +77,7 @@ The four binaries land in the repository root. Only `agy-host.exe`, `agy-hostd.e
 | Menu → Approvals | Pending approval queue |
 | Menu → Report | Latest daily report |
 | Menu → Settings | Settings page (kill switch + posture) |
-| Menu → Doctor | Also opens Settings — there is no separate diagnostics view yet |
+| Menu → Doctor | Doctor page (`/doctor`) with a read-only local diagnostics summary |
 | Menu → Quit | Stops the tray process |
 
 If Explorer restarts (for example after a display-driver crash), the tray icon re-registers itself automatically.
@@ -89,9 +89,9 @@ If Explorer restarts (for example after a display-driver crash), the tray icon r
 The chat page sends your message to the configured local provider and shows the complete response.
 
 - **Providers:** Magpie on `127.0.0.1:3425` by default; Ollama (`11434`) and LM Studio (`1234`) are also probed. Everything is loopback-only — a non-loopback base URL is rejected, as are HTTPS, embedded credentials, query strings, and fragments.
-- **Model picker:** a single static `Default local model` option in this build. A model-catalogue endpoint is in flight for the next release.
-- **Streaming:** not implemented. The request is a single POST; the full reply appears at once. There is no cancel button.
-- **History:** none. Each message stands alone.
+- **Model picker:** populated from the local `/api/chat/models` catalogue. If the catalogue is unavailable, the picker falls back to `Default local model`.
+- **Streaming:** responses stream when the browser and provider support it; a **Stop** button cancels an in-flight generation. If streaming is unavailable, the full reply appears at once.
+- **History:** one JSONL entry per conversation is saved at `%LOCALAPPDATA%\AGY Host\state\chat-history.jsonl` (max 50 sessions). Only metadata is stored — model, backend, port, timestamps and redacted endpoints, never message text. Use **New conversation** to start a fresh session, or **Delete** on a saved card to remove it.
 - **Redaction:** sensitive local paths and tokens are stripped before the prompt leaves the process.
 
 ---
@@ -115,7 +115,7 @@ Warnings you may see:
 - TaskOS **port mismatch** or a **stale PID**.
 - A **Run key without a matching scheduled task**, or vice versa.
 
-Not shown yet (a polish batch lands next release): latency, process owner, TaskOS detail, and a refresh button.
+Not shown yet: a start/stop action for each service. The cards already show latency, process owner, model list, TaskOS facts, and a refresh control.
 
 ---
 
@@ -165,13 +165,13 @@ A nine-section markdown report is generated locally on schedule (default **08:00
 8. **AI usage** — redacted model usage and latency
 9. **Next best action** — one reversible recommendation
 
-The schedule accepts a cron expression with up to 30 minutes of jitter, so a report may land slightly after 08:00. The Report page renders the nine sections as separate cards and offers **Copy**, **Download Markdown**, and **Refresh** buttons. If the machine is off at the scheduled time, that day's report is not generated retroactively on wake.
+The schedule accepts a cron expression with up to 30 minutes of jitter, so a report may land slightly after 08:00. The Report page renders the nine sections as separate cards with a table of contents, syntax-highlighted code blocks, and **Expand all** / **Collapse all** controls; sections are collapsible (the first is open by default). It also offers **Copy report**, **Download Markdown**, and **Refresh**. The exact markdown stays available in a collapsed **Raw markdown** panel at the bottom. If the machine is off at the scheduled time, that day's report is not generated retroactively on wake.
 
 ---
 
 ## 8. Settings
 
-The Settings page currently contains **two sections**:
+The Settings page is organised into four areas:
 
 ### Kill switch (Tier 2, two-step)
 
@@ -184,13 +184,13 @@ A bare boolean request with no plan is rejected. If the replay store is corrupt 
 
 ### Posture
 
-A static statement of the fail-closed defaults (safety tier, egress, data directory, report schedule). There are **no** chat-backend, report-time, quiet-hours, update-channel, or telemetry tabs in this build — those controls exist only in the config file.
+A static statement of the fail-closed defaults (safety tier, egress, data directory, report schedule). Backend, report-time, quiet-hours, update-channel, and telemetry controls are not applied by this page; backend and schedule live in the config file and take effect on restart.
 
 ---
 
 ## 9. Notifications
 
-**There are no Windows notifications in this build.** The toast call site is a placeholder that writes an audit entry and returns — no OS toast is raised, nothing appears in Action Center, and Focus Assist is never involved. When a report is ready or an approval is pending, watch the tray colour/tooltip or open the relevant page. Native WinRT toasts are planned but not implemented.
+Native Windows notifications are implemented through a hidden message-only window and `Shell_NotifyIconW` balloon tips. The host sends a notification for a ready daily report, a pending approval, and a kill-switch state change; each send is recorded in the audit log. If the notification subsystem is unavailable, the host degrades gracefully and the tray colour/tooltip and the relevant page remain the reliable cues.
 
 ---
 
@@ -259,18 +259,18 @@ Every approval decision, kill-switch change, report generation, and daemon start
 | No tray icon after startup | Explorer restarted before re-registration, or the process exited | Re-run `agy-host.exe`; check `logs\` |
 | Tray icon wrong colour | Icon is colour-only; check the tooltip | Hover for the text cue |
 | Chat says "Chat unavailable" | No provider on the loopback port | Start Magpie/Ollama/LM Studio; verify the port |
-| Chat reply never streams | Streaming is not implemented | Expected; the full reply appears at once |
+| Streaming stops early or the full reply never appears | Provider cannot stream, or the request was cancelled | Check the feedback line; press Send again to retry |
 | Integrations page shows nothing | Radar disabled or all providers down | Check `discovery.enabled`; run `agy-hostctl doctor` |
 | Non-loopback warning for Magpie | Provider bound to a LAN address | Reconfigure the provider to bind `127.0.0.1` |
 | Kill switch request fails with a server error | Replay store corrupt or unwritable | Fix `state\replay.json` / its directory; retry |
 | Approve click says "Type CONFIRM" | Typed confirmation does not match | Type the literal `CONFIRM` exactly |
 | Kill switch still shows "Unknown" | Status fetch failed | Reload the page; check the tray |
-| Settings missing chat/report tabs | Only two sections shipped | Edit `config\config.json` instead |
-| Report page is unformatted text | Page renders markdown as text | Open `reports\YYYY-MM-DD.md` directly |
-| No toast when a report is ready | Toasts are not implemented | Check the tray / report page |
+| Settings shows no chat/schedule controls | Those panels are informational or disabled in this build | Edit `config\config.json`; backend and schedule apply at restart |
+| Report card layout or TOC looks wrong | The page renders markdown into DOM cards, not raw text | Reload the page; open `reports\YYYY-MM-DD.md` directly if needed |
+| No toast when a report is ready | Toast subsystem unavailable, or the audit log explains a failed send | Check the tray / report page and the audit log |
 | Config edits keep reverting | Fail-closed normalisation overrides unsafe values | Expected; the file cannot widen safety |
 | `doctor` reports audit issues | Audit chain missing or tampered | Check `audit\audit.jsonl`; restore from backup |
-| Doctor menu item does nothing new | It opens Settings; no diagnostics view | Run `agy-hostctl doctor` from a terminal |
+| Doctor menu item opens the wrong page | Tray wiring was stale | Rebuild/restart; the Doctor action now opens `/doctor` |
 
 ---
 
@@ -286,13 +286,13 @@ Every approval decision, kill-switch change, report generation, and daemon start
 
 | # | Limitation | Workaround |
 |---|---|---|
-| 1 | No Windows toasts | Watch the tray icon |
-| 2 | Chat has no conversation history persistence | History lives in the page until you reload |
+| 1 | Windows toast delivery depends on the local notification subsystem | Watch the tray icon and report/approvals pages |
+| 2 | Chat history stores metadata only, not message text | Keep your own notes if you need conversation content |
 | 3 | Named-pipe IPC is a scaffold; no SID check | Tray and daemon share one process |
 | 4 | `agy-host-elevated.exe` is a banner-only scaffold | Ignore it |
 | 5 | The published installer is unsigned | Verify `checksums.txt`, or install from the archive |
-| 6 | Doctor opens Settings; no diagnostics view | Run `agy-hostctl doctor` from a terminal |
-| 7 | Dark theme only; no light/HC/reduced-motion modes | Use Windows high-contrast themes with care |
+| 6 | Doctor page is read-only; full chain verification needs the CLI | Run `agy-hostctl doctor` from a terminal |
+| 7 | Quiet hours, autostart runtime changes, and update channel are not applied by Settings | Configure on host / use the installer's opt-in task |
 
 ---
 

@@ -266,13 +266,13 @@ A nine-section markdown report is generated locally on schedule and saved to `re
 8. AI usage (redacted)
 9. Next best action
 
-The schedule is a cron expression with up to 30 minutes of jitter. The report page splits the markdown into the nine cards above and offers Copy, Download Markdown, and Refresh. If the machine is off at the scheduled time, no report is generated retroactively.
+The schedule is a cron expression with up to 30 minutes of jitter. The report page splits the markdown into collapsible cards with a table of contents, syntax-highlighted code blocks, expand/collapse controls, and a collapsed raw-markdown fallback, plus Copy report, Download Markdown, and Refresh. If the machine is off at the scheduled time, no report is generated retroactively.
 
 ---
 
 ## Notifications
 
-There is **no Windows toast integration yet**. `sendToast` writes an audit entry and returns; no `ToastNotificationManager` path exists in the tree, so nothing appears in Action Center when a report is ready or an approval is pending. Watch the tray icon or open the relevant page instead.
+Native Windows notifications are implemented with a message-only window and `Shell_NotifyIconW` balloon tips. The host notifies on a ready daily report, a pending approval, and a kill-switch state change; each send is recorded in the audit log. If the notification subsystem is unavailable, the host degrades gracefully and the tray/text UI remains the reliable cue.
 
 ---
 
@@ -280,7 +280,7 @@ There is **no Windows toast integration yet**. `sendToast` writes an audit entry
 
 Implemented: semantic landmarks, `aria-live` regions on chat output, reports, the approval queue, and kill-switch feedback; `aria-label` on every control; visible `:focus-visible` outlines; a `.visually-hidden` utility; roles on status messages; and a legible default contrast ratio.
 
-Not implemented: light theme (`app.css` defines a single dark palette), `forced-colors` high-contrast handling, and `prefers-reduced-motion` overrides. Tray state is conveyed by colour — the five icons are identical circles differing only in RGB, so the tooltip text is the non-colour cue.
+Implemented: per-status icon silhouettes and approval-count badges on the tray, system/light/dark theme preferences applied immediately, `forced-colors` handling, and `prefers-reduced-motion` overrides in addition to the semantic landmarks, `aria-live` regions, labelled controls, visible focus outlines, and contrast work listed above.
 
 ---
 
@@ -288,15 +288,15 @@ Not implemented: light theme (`app.css` defines a single dark palette), `forced-
 
 | # | Limitation | Workaround |
 |---|---|---|
-| 1 | No Windows toast notifications | Watch the tray icon / open the page |
-| 2 | Chat has no cancel-all or conversation history persistence | Send a new message; history lives in the page only |
+| 1 | Windows notification delivery depends on the local notification subsystem | Watch the tray icon / open the page |
+| 2 | Chat history stores metadata only; no cancel-all control | Send a new message or use Stop; keep your own notes for conversation text |
 | 3 | Named-pipe IPC is scaffold only; peer-SID check is a stub | Tray and daemon share one process, no privilege split |
 | 4 | `agy-host-elevated.exe` prints a banner and exits | None needed — nothing invokes it |
 | 5 | The published installer is unsigned | Verify `checksums.txt`, or install from the archive |
-| 6 | Settings page has only kill switch and posture | Edit `config\config.json` for other options |
-| 7 | Tray status is colour-only | Hover for the tooltip text |
-| 8 | Dark theme only; no light/HC/reduced-motion modes | Prefer Windows high-contrast themes cautiously |
-| 9 | Doctor is a CLI command; the tray's Doctor item opens Settings | Run `agy-hostctl doctor` in a terminal |
+| 6 | Settings backend, quiet-hours, autostart, and update-channel controls are informational/disabled | Edit `config\config.json`; use the installer's opt-in autostart task |
+| 7 | Tray status uses distinct silhouettes and tooltips | Hover for the text cue if needed |
+| 8 | Theme supports system/light/dark, forced-colors, and reduced-motion | Choose under Settings → Theme |
+| 9 | Doctor page is read-only; full chain verification needs the CLI | Run `agy-hostctl doctor` in a terminal |
 
 ---
 

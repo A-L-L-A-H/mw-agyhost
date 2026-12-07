@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Daily Report Â· AGY Host</title>
+<title>Daily Report · AGY Host</title>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body data-page="report" data-csrf-token="__AGY_CSRF_TOKEN__">
@@ -15,12 +15,21 @@
 <button type="button" id="report-copy">Copy report</button>
 <button type="button" id="report-download">Download Markdown</button>
 <button type="button" id="report-refresh">Refresh</button>
+<button type="button" id="report-expand">Expand all</button>
+<button type="button" id="report-collapse">Collapse all</button>
 </div>
-<p id="report-feedback" class="muted" role="status" aria-live="polite">Loading reportâ€¦</p>
+<p id="report-feedback" class="muted" role="status" aria-live="polite">Loading report…</p>
+<nav id="report-toc" aria-label="Report contents" hidden>
+<h3>Contents</h3>
+<ol id="report-toc-list"></ol>
+</nav>
 <section aria-labelledby="report-body-heading">
 <h3 id="report-body-heading">Report body</h3>
 <div id="report-sections" role="list" aria-label="Report sections"></div>
-<output id="report-output" aria-live="polite" aria-label="Daily report body">Loading reportâ€¦</output>
+<details class="report-raw">
+<summary>Raw Markdown (plain-text fallback)</summary>
+<output id="report-output" aria-label="Daily report body">Loading report…</output>
+</details>
 </section>
 </main>
 <script src="/assets/app.js" defer></script>

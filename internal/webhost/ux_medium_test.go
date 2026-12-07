@@ -160,6 +160,7 @@ func TestWebHostChatModelsEndpointWithReachableProvider(t *testing.T) {
 }
 
 func TestWebHostChatForwardsModel(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	var gotModel string
 	mockChat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/models" {
@@ -188,7 +189,7 @@ func TestWebHostChatForwardsModel(t *testing.T) {
 
 	ux := startUXServer(t, chatClient)
 
-	req, err := http.NewRequest(http.MethodPost, ux.base+"/api/chat", strings.NewReader(`{"message":"hello","model":"custom-model"}`))
+	req, err := http.NewRequest(http.MethodPost, ux.base+"/api/chat", strings.NewReader(`{"message":"hello","model":"custom-model","conversation_id":"conv-test-1"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,6 +211,32 @@ func TestWebHostChatForwardsModel(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "ok") {
 		t.Fatalf("expected streamed content in response, got %q", string(body))
+	}
+
+	// A completed exchange must leave one redacted session behind, keyed by the
+	// conversation ID the page sent, so the history UI has something to show.
+	histRes, histBody := ux.get(t, "/api/chat/history")
+	if histRes.StatusCode != http.StatusOK {
+		t.Fatalf("chat history returned %d: %s", histRes.StatusCode, string(histBody))
+	}
+	var hist struct {
+		Sessions []webhost.Session `json:"sessions"`
+	}
+	if err := json.Unmarshal(histBody, &hist); err != nil {
+		t.Fatalf("invalid history JSON: %v", err)
+	}
+	if len(hist.Sessions) != 1 {
+		t.Fatalf("expected 1 recorded session, got %d: %s", len(hist.Sessions), string(histBody))
+	}
+	recorded := hist.Sessions[0]
+	if recorded.ConversationID != "conv-test-1" {
+		t.Fatalf("expected conversation_id conv-test-1, got %q", recorded.ConversationID)
+	}
+	if recorded.Backend != "mock" {
+		t.Fatalf("expected backend mock, got %q", recorded.Backend)
+	}
+	if recorded.Model != "custom-model" {
+		t.Fatalf("expected selected model custom-model, got %q", recorded.Model)
 	}
 }
 
@@ -239,6 +266,12 @@ func TestWebHostChatPageHasAccessibilityBasics(t *testing.T) {
 	if !strings.Contains(body, `id="chat-feedback"`) {
 		t.Fatal("chat page missing chat-feedback")
 	}
+	if !strings.Contains(body, `id="chat-sessions"`) {
+		t.Fatal("chat page missing saved-conversation list")
+	}
+	if !strings.Contains(body, `id="chat-new"`) {
+		t.Fatal("chat page missing new-conversation control")
+	}
 }
 
 func TestWebHostReportPageHasAccessibilityBasics(t *testing.T) {
@@ -266,6 +299,20 @@ func TestWebHostReportPageHasAccessibilityBasics(t *testing.T) {
 	}
 	if !strings.Contains(body, `id="report-output"`) {
 		t.Fatal("report page missing report-output")
+	}
+	if !strings.Contains(body, `id="report-toc"`) {
+		t.Fatal("report page missing report-toc navigation")
+	}
+	if !strings.Contains(body, `id="report-expand"`) || !strings.Contains(body, `id="report-collapse"`) {
+		t.Fatal("report page missing expand/collapse controls")
+	}
+	// The raw markdown must stay available as a fallback but must not duplicate
+	// the rendered sections in the visible page, so it lives inside a collapsed
+	// details element.
+	rawStart := strings.Index(body, `class="report-raw"`)
+	outputStart := strings.Index(body, `id="report-output"`)
+	if rawStart == -1 || outputStart == -1 || rawStart > outputStart {
+		t.Fatal("report-output must be nested inside the report-raw fallback")
 	}
 }
 
@@ -344,5 +391,14 @@ func TestWebHostAppJSNoSyntaxErrors(t *testing.T) {
 	}
 	if !strings.Contains(body, "readStream") {
 		t.Fatal("app.js missing readStream")
+	}
+	if !strings.Contains(body, "renderChatSessions") {
+		t.Fatal("app.js missing renderChatSessions")
+	}
+	if !strings.Contains(body, "initChatSessions") && !strings.Contains(body, "loadSessions") {
+		t.Fatal("app.js missing chat session loader")
+	}
+	if !strings.Contains(body, "renderReportBlocks") {
+		t.Fatal("app.js missing renderReportBlocks")
 	}
 }

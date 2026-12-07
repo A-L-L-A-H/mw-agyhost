@@ -203,6 +203,83 @@
     }
   }
 
+  // ---- Chat history -----------------------------------------------------------
+
+  // renderChatSessions builds the saved-conversation list shared by the chat
+  // page and the settings page. It never uses innerHTML: every field comes from
+  // the server as text and is inserted with textContent.
+  function renderChatSessions(list, sessions, options) {
+    const opts = options || {};
+    list.textContent = "";
+    if (!sessions || sessions.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "muted";
+      empty.textContent = opts.emptyText || "No saved chat sessions.";
+      list.appendChild(empty);
+      return;
+    }
+    sessions.forEach(function (session) {
+      const item = document.createElement("li");
+      item.className = "card history-item";
+      item.setAttribute("role", "listitem");
+      item.setAttribute("data-conversation-id", session.conversation_id || "");
+
+      const heading = document.createElement("h3");
+      heading.textContent = session.model || "Default local model";
+      item.appendChild(heading);
+
+      const meta = document.createElement("p");
+      meta.className = "muted history-meta";
+      const bits = [];
+      bits.push(session.backend ? "backend " + session.backend : "local backend");
+      if (session.port) {
+        bits.push("port " + session.port);
+      }
+      bits.push("last used " + (session.last_accessed || session.created_at || "recently"));
+      meta.textContent = bits.join(" · ");
+      item.appendChild(meta);
+
+      if (opts.deletable) {
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "history-delete";
+        del.textContent = "Delete";
+        del.setAttribute("aria-label", "Delete conversation " + (session.conversation_id || "unknown"));
+        del.addEventListener("click", function () {
+          opts.onDelete(session, del);
+        });
+        item.appendChild(del);
+      }
+      list.appendChild(item);
+    });
+  }
+
+  async function deleteChatSession(conversationId) {
+    const res = await fetch("/api/chat/history", {
+      method: "DELETE",
+      credentials: "same-origin",
+      headers: csrfHeaders(),
+      body: JSON.stringify({ conversation_id: conversationId }),
+    });
+    if (!res.ok) {
+      throw new Error("HTTP " + res.status);
+    }
+  }
+
+  function newConversationId() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return window.crypto.randomUUID();
+    }
+    if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      return Array.prototype.map.call(bytes, function (b) {
+        return ("0" + b.toString(16)).slice(-2);
+      }).join("");
+    }
+    return "session-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+  }
+
   function initChat() {
     const form = document.getElementById("chat-form");
     const input = document.getElementById("chat-input");
@@ -213,11 +290,49 @@
     const feedback = document.getElementById("chat-feedback");
     const sendButton = document.getElementById("chat-send");
     const stopButton = document.getElementById("chat-stop");
+    const newButton = document.getElementById("chat-new");
+    const sessionsList = document.getElementById("chat-sessions");
+    const sessionsFeedback = document.getElementById("chat-sessions-feedback");
     if (!form || !input || !output) {
       return;
     }
 
     let controller = null;
+    let conversationId = newConversationId();
+
+    function setSessionsFeedback(message, isError) {
+      if (sessionsFeedback) {
+        sessionsFeedback.textContent = message;
+        sessionsFeedback.className = isError ? "error" : "muted";
+      }
+    }
+
+    async function loadSessions() {
+      if (!sessionsList) {
+        return;
+      }
+      try {
+        const data = await getJSON("/api/chat/history");
+        const sessions = data.sessions || [];
+        renderChatSessions(sessionsList, sessions, {
+          emptyText: "No saved conversations yet. Send a message to start one.",
+          deletable: true,
+          onDelete: function (session, button) {
+            button.disabled = true;
+            deleteChatSession(session.conversation_id).then(function () {
+              setSessionsFeedback("Conversation deleted.", false);
+              loadSessions();
+            }).catch(function (err) {
+              button.disabled = false;
+              setSessionsFeedback("Could not delete conversation: " + err.message, true);
+            });
+          },
+        });
+        setSessionsFeedback(sessions.length === 0 ? "No saved conversations yet." : sessions.length + " saved conversation(s).", false);
+      } catch (err) {
+        setSessionsFeedback("Could not load saved conversations: " + err.message, true);
+      }
+    }
 
     function setFeedback(message, isError) {
       if (feedback) {
@@ -305,7 +420,7 @@
           method: "POST",
           credentials: "same-origin",
           headers: csrfHeaders(),
-          body: JSON.stringify({ message: message, model: selectedModel }),
+          body: JSON.stringify({ message: message, model: selectedModel, conversation_id: conversationId }),
           signal: controller ? controller.signal : undefined,
         });
         if (!res.ok) {
@@ -325,6 +440,7 @@
           }
         }
         setFeedback("Response complete.", false);
+        loadSessions();
       } catch (err) {
         const aborted = err && (err.name === "AbortError" || err.message === "aborted");
         setFeedback(aborted ? "Generation stopped." : "Chat unavailable: " + err.message, !aborted);
@@ -347,7 +463,21 @@
       });
     }
 
+    if (newButton) {
+      newButton.addEventListener("click", function () {
+        conversationId = newConversationId();
+        if (transcript) {
+          transcript.textContent = "";
+        }
+        output.textContent = "";
+        input.value = "";
+        setFeedback("New conversation started.", false);
+        input.focus();
+      });
+    }
+
     loadModels();
+    loadSessions();
   }
 
   function initIntegrations() {
@@ -483,6 +613,237 @@
     load();
   }
 
+  // ---- Daily report rendering -----------------------------------------------
+  // The report is generated locally, but section text can contain service
+  // names, task titles and warnings that originate outside this process.
+  // Rendering therefore never uses innerHTML: every value is created with
+  // textContent, and inline markup is limited to `code` and **strong**.
+
+  const REPORT_SYNTAX = {
+    go: {
+      comments: ["//"],
+      keywords: ["break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func", "go", "goto", "if", "import", "interface", "map", "package", "range", "return", "select", "struct", "switch", "type", "var", "nil", "true", "false", "string", "int", "int64", "bool", "byte", "error", "any", "err"],
+    },
+    javascript: {
+      comments: ["//"],
+      keywords: ["async", "await", "break", "case", "catch", "class", "const", "continue", "default", "delete", "do", "else", "export", "extends", "finally", "for", "function", "if", "import", "in", "instanceof", "let", "new", "of", "return", "static", "super", "switch", "this", "throw", "try", "typeof", "var", "void", "while", "yield", "null", "undefined", "true", "false"],
+    },
+    json: {
+      comments: [],
+      keywords: ["true", "false", "null"],
+    },
+    shell: {
+      comments: ["#"],
+      keywords: ["case", "do", "done", "elif", "else", "esac", "fi", "for", "function", "if", "in", "then", "until", "while", "export", "local", "readonly", "set", "shift", "echo", "printf", "cd"],
+    },
+    powershell: {
+      comments: ["#"],
+      keywords: ["begin", "break", "catch", "class", "continue", "data", "do", "else", "elseif", "end", "exit", "filter", "finally", "for", "foreach", "from", "function", "if", "in", "param", "process", "return", "switch", "throw", "trap", "try", "until", "using", "while", "true", "false", "null"],
+    },
+    yaml: {
+      comments: ["#"],
+      keywords: ["true", "false", "null", "yes", "no", "on", "off"],
+    },
+  };
+  REPORT_SYNTAX.js = REPORT_SYNTAX.javascript;
+  REPORT_SYNTAX.ts = REPORT_SYNTAX.javascript;
+  REPORT_SYNTAX.typescript = REPORT_SYNTAX.javascript;
+  REPORT_SYNTAX.bash = REPORT_SYNTAX.shell;
+  REPORT_SYNTAX.sh = REPORT_SYNTAX.shell;
+  REPORT_SYNTAX.ps1 = REPORT_SYNTAX.powershell;
+
+  function appendInlineMarkdown(parent, text) {
+    const parts = String(text).split(/(`[^`]*`|\*\*[^*]+\*\*)/g);
+    parts.forEach(function (part) {
+      if (!part) {
+        return;
+      }
+      if (part.length > 2 && part.charAt(0) === "`" && part.charAt(part.length - 1) === "`") {
+        parent.appendChild(textNode("code", part.slice(1, -1)));
+        return;
+      }
+      if (part.length > 4 && part.slice(0, 2) === "**" && part.slice(-2) === "**") {
+        parent.appendChild(textNode("strong", part.slice(2, -2)));
+        return;
+      }
+      parent.appendChild(document.createTextNode(part));
+    });
+  }
+
+  // highlightCodeInto appends one fenced code block's tokens. It is a
+  // deliberately small highlighter: strings, comments, numbers and language
+  // keywords only. Unknown languages stay as plain text.
+  function highlightCodeInto(fragment, language, code) {
+    const cfg = REPORT_SYNTAX[String(language || "").toLowerCase()];
+    if (!cfg) {
+      fragment.appendChild(document.createTextNode(code));
+      return;
+    }
+    let buffer = "";
+    function flush() {
+      if (buffer) {
+        fragment.appendChild(document.createTextNode(buffer));
+        buffer = "";
+      }
+    }
+    function span(className, value) {
+      flush();
+      fragment.appendChild(textNode("span", value, className));
+    }
+    let i = 0;
+    while (i < code.length) {
+      let isComment = false;
+      for (let c = 0; c < cfg.comments.length; c++) {
+        const marker = cfg.comments[c];
+        if (code.startsWith(marker, i)) {
+          const newline = code.indexOf("\n", i);
+          const stop = newline === -1 ? code.length : newline;
+          span("tok-comment", code.slice(i, stop));
+          i = stop;
+          isComment = true;
+          break;
+        }
+      }
+      if (isComment) {
+        continue;
+      }
+      const ch = code.charAt(i);
+      if (ch === '"' || ch === "'" || ch === "`") {
+        let j = i + 1;
+        while (j < code.length) {
+          if (code.charAt(j) === "\\") {
+            j += 2;
+            continue;
+          }
+          if (code.charAt(j) === ch) {
+            j += 1;
+            break;
+          }
+          j += 1;
+        }
+        span("tok-string", code.slice(i, j));
+        i = j;
+        continue;
+      }
+      if (/[0-9]/.test(ch) && !/[A-Za-z0-9_$]/.test(code.charAt(i - 1))) {
+        let j = i;
+        while (j < code.length && /[0-9a-fA-FxX._]/.test(code.charAt(j))) {
+          j += 1;
+        }
+        span("tok-number", code.slice(i, j));
+        i = j;
+        continue;
+      }
+      if (/[A-Za-z_$]/.test(ch)) {
+        let j = i;
+        while (j < code.length && /[A-Za-z0-9_$]/.test(code.charAt(j))) {
+          j += 1;
+        }
+        const word = code.slice(i, j);
+        if (cfg.keywords.indexOf(word) !== -1) {
+          span("tok-keyword", word);
+        } else {
+          buffer += word;
+        }
+        i = j;
+        continue;
+      }
+      buffer += ch;
+      i += 1;
+    }
+    flush();
+  }
+
+  function appendCodeBlock(parent, language, lines) {
+    const pre = document.createElement("pre");
+    pre.className = "report-code";
+    const code = document.createElement("code");
+    if (language) {
+      code.setAttribute("data-language", language);
+    }
+    highlightCodeInto(code, language, lines.join("\n"));
+    pre.appendChild(code);
+    parent.appendChild(pre);
+  }
+
+  // renderReportBlocks renders one section body: paragraphs, bullet lists,
+  // fenced code blocks and nested headings. Every node is built with DOM APIs,
+  // so report text can never inject markup.
+  function renderReportBlocks(container, lines) {
+    let list = null;
+    let paragraph = [];
+    let fence = null;
+    let codeLines = [];
+
+    function flushParagraph() {
+      if (paragraph.length === 0) {
+        return;
+      }
+      const p = document.createElement("p");
+      appendInlineMarkdown(p, paragraph.join(" "));
+      container.appendChild(p);
+      paragraph = [];
+    }
+    function flushList() {
+      if (list) {
+        container.appendChild(list);
+        list = null;
+      }
+    }
+
+    lines.forEach(function (line) {
+      if (fence !== null) {
+        if (/^\s*```/.test(line)) {
+          appendCodeBlock(container, fence, codeLines);
+          fence = null;
+          codeLines = [];
+          return;
+        }
+        codeLines.push(line);
+        return;
+      }
+      const opening = /^\s*```([A-Za-z0-9_+-]*)\s*$/.exec(line);
+      if (opening) {
+        flushParagraph();
+        flushList();
+        fence = opening[1];
+        return;
+      }
+      const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+      if (bullet) {
+        flushParagraph();
+        if (!list) {
+          list = document.createElement("ul");
+        }
+        const item = document.createElement("li");
+        appendInlineMarkdown(item, bullet[1]);
+        list.appendChild(item);
+        return;
+      }
+      const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (heading) {
+        flushParagraph();
+        flushList();
+        const el = document.createElement("h" + Math.min(6, heading[1].length + 2));
+        appendInlineMarkdown(el, heading[2]);
+        container.appendChild(el);
+        return;
+      }
+      if (line.trim() === "") {
+        flushParagraph();
+        flushList();
+        return;
+      }
+      paragraph.push(line.trim());
+    });
+
+    if (fence !== null) {
+      appendCodeBlock(container, fence, codeLines);
+    }
+    flushParagraph();
+    flushList();
+  }
+
   // reportSections splits the daily report markdown into its nine numbered
   // sections. The generated report always uses "## N. Title" headings; a
   // report without them is still rendered as a single unnamed section rather
@@ -509,36 +870,63 @@
     return sections;
   }
 
-  function renderReportSections(container, markdown) {
+  function renderReportSections(container, markdown, tocList) {
     container.textContent = "";
+    if (tocList) {
+      tocList.textContent = "";
+    }
     const sections = reportSections(markdown);
     if (sections.length === 0) {
       container.appendChild(textNode("p", "The report has no sections yet.", "muted"));
       return;
     }
-    sections.forEach(function (section) {
+    sections.forEach(function (section, index) {
+      const label = section.number ? section.number + ". " + section.title : section.title;
+      const id = "report-section-" + (section.number ? "n" + section.number : "overview") + "-" + index;
       const card = document.createElement("article");
-      card.className = "card";
+      card.className = "card report-section";
+      card.id = id;
       card.setAttribute("role", "listitem");
       card.setAttribute("data-report-section", section.number || "overview");
+
+      const details = document.createElement("details");
+      details.className = "report-section-details";
+      details.open = index === 0;
+      const summary = document.createElement("summary");
       const heading = document.createElement("h3");
-      heading.textContent = section.number ? section.number + ". " + section.title : section.title;
-      card.appendChild(heading);
-      const body = document.createElement("pre");
+      heading.textContent = label;
+      summary.appendChild(heading);
+      details.appendChild(summary);
+
+      const body = document.createElement("div");
       body.className = "report-section-body";
-      body.textContent = section.lines.join("\n").replace(/^\n+|\n+$/g, "");
-      card.appendChild(body);
+      renderReportBlocks(body, section.lines);
+      details.appendChild(body);
+      card.appendChild(details);
       container.appendChild(card);
+
+      if (tocList) {
+        const item = document.createElement("li");
+        const link = document.createElement("a");
+        link.href = "#" + id;
+        link.textContent = label;
+        item.appendChild(link);
+        tocList.appendChild(item);
+      }
     });
   }
 
   function initReport() {
     const out = document.getElementById("report-output");
     const container = document.getElementById("report-sections");
+    const toc = document.getElementById("report-toc");
+    const tocList = document.getElementById("report-toc-list");
     const feedback = document.getElementById("report-feedback");
     const copyButton = document.getElementById("report-copy");
     const downloadButton = document.getElementById("report-download");
     const refreshButton = document.getElementById("report-refresh");
+    const expandButton = document.getElementById("report-expand");
+    const collapseButton = document.getElementById("report-collapse");
     if (!out) {
       return;
     }
@@ -552,6 +940,15 @@
       }
     }
 
+    function setAllSectionsOpen(open) {
+      if (!container) {
+        return;
+      }
+      container.querySelectorAll("details.report-section-details").forEach(function (details) {
+        details.open = open;
+      });
+    }
+
     async function load() {
       setFeedback("Loading report…", false);
       try {
@@ -562,12 +959,21 @@
         markdown = await res.text();
         out.textContent = markdown;
         if (container) {
-          renderReportSections(container, markdown);
+          renderReportSections(container, markdown, tocList);
+        }
+        if (toc) {
+          toc.hidden = !tocList || tocList.children.length === 0;
         }
         setFeedback("Report loaded.", false);
       } catch (err) {
         markdown = "";
         out.textContent = "No report available: " + err.message;
+        if (tocList) {
+          tocList.textContent = "";
+        }
+        if (toc) {
+          toc.hidden = true;
+        }
         if (container) {
           container.textContent = "";
           container.appendChild(textNode("p", "No report available: " + err.message, "error"));
@@ -622,6 +1028,34 @@
 
     if (refreshButton) {
       refreshButton.addEventListener("click", load);
+    }
+    if (tocList) {
+      // A table-of-contents link scrolls to a collapsed section, so open the
+      // target first; otherwise the jump lands on a closed summary row.
+      tocList.addEventListener("click", function (ev) {
+        const link = ev.target && typeof ev.target.closest === "function" ? ev.target.closest("a") : null;
+        if (!link) {
+          return;
+        }
+        const id = (link.getAttribute("href") || "").replace(/^#/, "");
+        const target = id ? document.getElementById(id) : null;
+        const details = target ? target.querySelector("details.report-section-details") : null;
+        if (details) {
+          details.open = true;
+        }
+      });
+    }
+    if (expandButton) {
+      expandButton.addEventListener("click", function () {
+        setAllSectionsOpen(true);
+        setFeedback("All report sections expanded.", false);
+      });
+    }
+    if (collapseButton) {
+      collapseButton.addEventListener("click", function () {
+        setAllSectionsOpen(false);
+        setFeedback("All report sections collapsed.", false);
+      });
     }
 
     load();
@@ -801,6 +1235,73 @@
     feedback.className = isError ? "error" : "muted";
   }
 
+  // ---- Theme preference -------------------------------------------------------
+  // The theme is a per-device UI preference: it is stored in localStorage and
+  // applied as a data-theme attribute, which the stylesheet uses to override
+  // the OS colour scheme. No host configuration is written.
+
+  const THEME_STORAGE_KEY = "agy-theme";
+
+  function storedTheme() {
+    try {
+      const value = window.localStorage ? window.localStorage.getItem(THEME_STORAGE_KEY) : null;
+      return value === "light" || value === "dark" ? value : "system";
+    } catch (err) {
+      return "system";
+    }
+  }
+
+  function applyTheme(theme) {
+    if (theme === "light" || theme === "dark") {
+      document.documentElement.setAttribute("data-theme", theme);
+      return;
+    }
+    document.documentElement.removeAttribute("data-theme");
+  }
+
+  function initThemePreference() {
+    const radios = document.querySelectorAll('input[name="theme"]');
+    if (radios.length === 0) {
+      return;
+    }
+    const feedback = document.getElementById("theme-feedback");
+    function setThemeFeedback(message) {
+      if (feedback) {
+        feedback.textContent = message;
+        feedback.className = "muted";
+      }
+    }
+
+    let current = storedTheme();
+    applyTheme(current);
+    Array.prototype.forEach.call(radios, function (radio) {
+      radio.checked = radio.value === current;
+      radio.addEventListener("change", function () {
+        if (!radio.checked) {
+          return;
+        }
+        current = radio.value;
+        applyTheme(current);
+        try {
+          if (window.localStorage) {
+            window.localStorage.setItem(THEME_STORAGE_KEY, current);
+          }
+        } catch (err) {
+          // Storage can be unavailable (for example in private mode). The theme
+          // still applies for this page view.
+        }
+        setThemeFeedback("Theme set to " + current + " on this device.");
+      });
+    });
+
+    const saveButton = document.getElementById("theme-save");
+    if (saveButton) {
+      saveButton.addEventListener("click", function () {
+        setThemeFeedback("Theme saved on this device.");
+      });
+    }
+  }
+
   function initSettings() {
     const form = document.getElementById("kill-switch-form");
     const input = document.getElementById("kill-switch-input");
@@ -931,45 +1432,36 @@
 
   function initChatHistory() {
     const list = document.getElementById("chat-history-list");
-    const template = document.getElementById("history-item-template");
     const feedback = document.getElementById("chat-history-feedback");
-    if (!list || !template) return;
+    if (!list) return;
+
+    function setFeedback(message, isError) {
+      if (feedback) {
+        feedback.textContent = message;
+        feedback.className = isError ? "error" : "muted";
+      }
+    }
 
     async function loadHistory() {
       try {
         const data = await getJSON("/api/chat/history");
-        const sessions = data.sessions || [];
-        list.innerHTML = "";
-        if (sessions.length === 0) {
-          list.innerHTML = '<p class="muted">No saved chat sessions.</p>';
-          return;
-        }
-        sessions.forEach(function (s) {
-          const clone = template.content.cloneNode(true);
-          const item = clone.querySelector(".history-item");
-          item.setAttribute("data-conversation-id", s.conversation_id);
-          const meta = clone.querySelector(".history-meta");
-          meta.textContent = "Session: " + (s.conversation_id ? s.conversation_id.substring(0, 8) : "unknown") + "… | Model: " + (s.model || "default") + " | Backend: " + (s.backend || "magpie") + " | Created: " + (s.created_at || "recent");
-          
-          const delBtn = clone.querySelector(".history-delete");
-          delBtn.addEventListener("click", async function () {
-            try {
-              const res = await fetch("/api/chat/history", {
-                method: "DELETE",
-                credentials: "same-origin",
-                headers: csrfHeaders(),
-                body: JSON.stringify({ conversation_id: s.conversation_id }),
-              });
-              if (!res.ok) throw new Error("HTTP " + res.status);
+        renderChatSessions(list, data.sessions || [], {
+          emptyText: "No saved chat sessions yet.",
+          deletable: true,
+          onDelete: function (session, button) {
+            button.disabled = true;
+            setFeedback("Deleting conversation…", false);
+            deleteChatSession(session.conversation_id).then(function () {
+              setFeedback("Conversation deleted.", false);
               loadHistory();
-            } catch (err) {
-              if (feedback) feedback.textContent = "Failed to delete session: " + err.message;
-            }
-          });
-          list.appendChild(clone);
+            }).catch(function (err) {
+              button.disabled = false;
+              setFeedback("Failed to delete session: " + err.message, true);
+            });
+          },
         });
       } catch (err) {
-        if (feedback) feedback.textContent = "Could not load chat history: " + err.message;
+        setFeedback("Could not load chat history: " + err.message, true);
       }
     }
     loadHistory();
@@ -1001,6 +1493,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
+    initThemePreference();
     initChat();
     initIntegrations();
     initReport();

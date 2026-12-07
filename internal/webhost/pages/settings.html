@@ -44,40 +44,31 @@
 <h2 id="chat-heading">Chat &amp; Backend</h2>
 <section aria-labelledby="chat-backend-heading">
 <h3 id="chat-backend-heading">Chat Backend</h3>
-<p>Select the LLM backend for chat. Changes take effect on next session.</p>
-<fieldset>
+<p>Select the LLM backend for chat. This panel is informational in this build: the backend is read at startup from the local configuration, so change it on the host that runs the daemon and restart.</p>
+<fieldset disabled>
 <legend>Backend</legend>
 <label><input type="radio" name="chat-backend" value="magpie" checked> Magpie (local router)</label>
 <label><input type="radio" name="chat-backend" value="ollama"> Ollama</label>
 <label><input type="radio" name="chat-backend" value="lmstudio"> LM Studio</label>
 <label><input type="radio" name="chat-backend" value="none"> None (disabled)</label>
 </fieldset>
-<fieldset id="ollama-config" hidden>
+<fieldset id="ollama-config" hidden disabled>
 <legend>Ollama Configuration</legend>
 <label>Base URL: <input type="url" id="ollama-url" placeholder="http://localhost:11434" required></label>
 <label>Default Model: <input type="text" id="ollama-model" placeholder="llama3.2"></label>
 </fieldset>
-<fieldset id="lmstudio-config" hidden>
+<fieldset id="lmstudio-config" hidden disabled>
 <legend>LM Studio Configuration</legend>
 <label>Base URL: <input type="url" id="lmstudio-url" placeholder="http://localhost:1234/v1" required></label>
 <label>Default Model: <input type="text" id="lmstudio-model" placeholder="auto-detect"></label>
 </fieldset>
-<button type="button" id="chat-backend-save" class="btn-primary">Save Backend</button>
-<p id="chat-backend-feedback" class="muted" role="status" aria-live="polite"></p>
+<p id="chat-backend-feedback" class="muted" role="status" aria-live="polite">Backend changes require a restart with the updated local configuration.</p>
 </section>
 
 <section aria-labelledby="chat-history-heading">
 <h3 id="chat-history-heading">Chat History</h3>
 <p>Chat sessions are stored locally as JSONL in <code>%LOCALAPPDATA%\AGY Host\state\chat-history.jsonl</code> (max 50 sessions). Secrets are redacted automatically.</p>
-<div id="chat-history-list" class="history-list" role="list" aria-label="Saved chat sessions"></div>
-<template id="history-item-template">
-<div class="history-item" role="listitem" data-conversation-id="">
-<span class="history-meta"></span>
-<div class="history-actions">
-<button type="button" class="btn-secondary history-delete" aria-label="Delete session">Delete</button>
-</div>
-</div>
-</template>
+<ul id="chat-history-list" class="cards" role="list" aria-label="Saved chat sessions"></ul>
 <p id="chat-history-feedback" class="muted" role="status" aria-live="polite"></p>
 </section>
 
@@ -93,12 +84,13 @@
 <label><input type="radio" name="theme" value="dark"> Dark</label>
 </fieldset>
 <button type="button" id="theme-save" class="btn-primary">Save Theme</button>
+<p id="theme-feedback" class="muted" role="status" aria-live="polite">Theme changes apply immediately and are remembered on this device.</p>
 </section>
 
 <section aria-labelledby="quiet-hours-heading">
 <h3 id="quiet-hours-heading">Quiet Hours</h3>
-<p>Suppress toast notifications and non-critical UI updates during quiet hours.</p>
-<fieldset>
+<p>Quiet hours are not enforced by this build yet; the daemon reads them from the local configuration once notification scheduling ships.</p>
+<fieldset disabled>
 <legend>Quiet hours schedule</legend>
 <label>
 <input type="checkbox" id="quiet-hours-enable"> Enable quiet hours
@@ -106,19 +98,19 @@
 <label>Start: <input type="time" id="quiet-hours-start" value="22:00"></label>
 <label>End: <input type="time" id="quiet-hours-end" value="07:00"></label>
 </fieldset>
-<button type="button" id="quiet-hours-save" class="btn-primary">Save Quiet Hours</button>
+<button type="button" id="quiet-hours-save" class="btn-primary" disabled>Save Quiet Hours (not yet enforced)</button>
 </section>
 
 <section aria-labelledby="autostart-heading">
 <h3 id="autostart-heading">Autostart</h3>
-<p>Start AGY Host automatically when you sign in to Windows. This adds an entry to <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>.</p>
-<fieldset>
+<p>Autostart is opt-in at install time. The installer offers the choice; this build never writes a Run key silently and the tray does not enable it for you.</p>
+<fieldset disabled>
 <legend>Autostart preference</legend>
 <label>
 <input type="checkbox" id="autostart-enable"> Launch AGY Host at Windows sign-in
 </label>
 </fieldset>
-<button type="button" id="autostart-save" class="btn-primary">Save Autostart</button>
+<button type="button" id="autostart-save" class="btn-primary" disabled>Autostart is set by the installer</button>
 <p id="autostart-feedback" class="muted" role="status" aria-live="polite"></p>
 </section>
 
@@ -127,13 +119,13 @@
 <h2 id="update-heading">Updates</h2>
 <section aria-labelledby="update-channel-heading">
 <h3 id="update-channel-heading">Update Channel</h3>
-<p>Choose how frequently you receive updates. Stable receives production releases only. Beta includes pre-release builds.</p>
-<fieldset>
+<p>Choose how frequently you receive updates. Stable receives production releases only. Beta includes pre-release builds. The auto-updater is not wired in this build, so the choice is informational.</p>
+<fieldset disabled>
 <legend>Release channel</legend>
 <label><input type="radio" name="update-channel" value="stable" checked> Stable</label>
 <label><input type="radio" name="update-channel" value="beta"> Beta</label>
 </fieldset>
-<button type="button" id="update-channel-save" class="btn-primary">Save Update Channel</button>
+<button type="button" id="update-channel-save" class="btn-primary" disabled>Update channel (auto-updater not shipped)</button>
 </section>
 
 </main>

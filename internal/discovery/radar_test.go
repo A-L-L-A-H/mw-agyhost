@@ -1,11 +1,21 @@
 package discovery
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/A-L-L-A-H/mw-agyhost/internal/config"
 )
 
 func TestRadarLoadSave(t *testing.T) {
@@ -126,6 +136,68 @@ func TestServicesJSONIsObject(t *testing.T) {
 	}
 }
 
+func TestRadarStopIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	r := NewRadar(dir)
+	r.Stop()
+	r.Stop()
+	r.Stop()
+}
+
+func TestRadarStopAfterStartIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	r := NewRadar(dir)
+	r.Start(context.Background(), config.DiscoveryConfig{Enabled: true, Interval: "1h"})
+	r.Stop()
+	r.Stop()
+}
+
+func TestRadarScanOnceKeepsPreviousStateUntilReplacementReady(t *testing.T) {
+	dir := t.TempDir()
+	r := NewRadar(dir)
+	r.state = emptyDiscoveryState()
+	r.state.LastScan = "previous-scan"
+	r.state.Services = Services{{Name: "sentinel", Port: 4242}}
+	r.state.Ports = []int{4242}
+
+	done := make(chan struct{})
+	go func() {
+		r.scanOnce()
+		close(done)
+	}()
+
+	// A scan in progress must never publish a half-built snapshot. Every
+	// snapshot observed from here on is either the untouched previous state
+	// (previous scan marker WITH the sentinel service) or a complete
+	// replacement (new scan marker with ports). Mixing the two, or exposing
+	// an empty state, fails: that is the property scanOnce's swap protects.
+	observed := 0
+	for {
+		mid := r.GetState()
+		observed++
+		if mid.LastScan == "" || mid.GeneratedAt == "" || len(mid.Ports) == 0 {
+			t.Fatalf("incomplete snapshot published during scan: %+v", mid)
+		}
+		if mid.LastScan == "previous-scan" {
+			if len(mid.Services) != 1 || mid.Services[0].Name != "sentinel" || mid.Ports[0] != 4242 {
+				t.Fatalf("previous snapshot partially replaced: %+v", mid)
+			}
+		}
+		select {
+		case <-done:
+			if observed == 0 {
+				t.Fatal("no snapshot observed")
+			}
+			final := r.GetState()
+			if final.LastScan == "" || final.LastScan == "previous-scan" || len(final.Ports) == 0 {
+				t.Fatalf("scan did not publish a complete replacement: %+v", final)
+			}
+			return
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 func TestRadarScanOnceDoesNotPanic(t *testing.T) {
 	dir := t.TempDir()
 	r := NewRadar(dir)
@@ -168,4 +240,327 @@ func FuzzDiscoveryProbeJSON(f *testing.F) {
 		var state DiscoveryState
 		_ = json.Unmarshal(raw, &state)
 	})
+}
+
+// loopbackPort extracts the ephemeral loopback port of a test server so the
+// radar's strictly loopback-only probes can be exercised without touching a
+// fixed host port.
+func loopbackPort(t *testing.T, raw string) int {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse test server url %q: %v", raw, err)
+	}
+	if host := u.Hostname(); net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+		t.Fatalf("test server %q is not loopback", raw)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatalf("test server %q has no port: %v", raw, err)
+	}
+	return port
+}
+
+func serveJSON(t *testing.T, routes map[string]string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := routes[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestDiscoveryStateJSONHasRequiredFields(t *testing.T) {
+	state := emptyDiscoveryState()
+	state.Services = Services{{Name: "magpie", Port: magpiePort, Identity: "magpie", ModelsCount: 1432}}
+	state.Warnings = []string{"w"}
+	b, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		"schema_version", "generated_at", "policy_snapshot", "ports",
+		"processes", "files", "startup_entries", "services", "warnings",
+	} {
+		if _, ok := decoded[key]; !ok {
+			t.Fatalf("discovery state JSON is missing %q: %s", key, b)
+		}
+	}
+	var services map[string]ServiceInfo
+	if err := json.Unmarshal(decoded["services"], &services); err != nil {
+		t.Fatalf("services must be an object: %v", err)
+	}
+	if services["magpie"].ModelsCount != 1432 {
+		t.Fatalf("models_count not persisted: %s", decoded["services"])
+	}
+}
+
+func TestBuildWarningsMagpieNonLoopbackAndTaskOSHKCRun(t *testing.T) {
+	warnings := buildWarnings(warningSignals{
+		MagpieNonLoopbackBind: "172.31.240.1:3425",
+		TaskOSHKCURun:         true,
+		TaskOSScheduledTask:   false,
+	})
+	joined := strings.Join(warnings, "\n")
+	if !strings.Contains(joined, "Magpie non-loopback binding detected at 172.31.240.1:3425") {
+		t.Fatalf("missing Magpie non-loopback warning: %v", warnings)
+	}
+	if !strings.Contains(joined, "HKCU Run entry") || !strings.Contains(joined, "without a matching scheduled task") {
+		t.Fatalf("missing TaskOS HKCU warning: %v", warnings)
+	}
+}
+
+func TestBuildWarningsCleanHostIsSilent(t *testing.T) {
+	if warnings := buildWarnings(warningSignals{}); len(warnings) != 0 {
+		t.Fatalf("expected no warnings for a clean host, got %v", warnings)
+	}
+	verified := warningSignals{
+		TaskOSHKCURun:       true,
+		TaskOSScheduledTask: true,
+		MagpieIdentity:      "magpie",
+		TaskOSIdentity:      "plan-taskos-observatory",
+		TaskOSDetected:      true,
+		Services: []ServiceInfo{{
+			Name: "magpie", Port: magpiePort, PID: 42, Owner: `HOST\user`, Signed: true,
+		}},
+	}
+	if warnings := buildWarnings(verified); len(warnings) != 0 {
+		t.Fatalf("expected no warnings for a fully verified host, got %v", warnings)
+	}
+}
+
+func TestBuildWarningsTaskOSStalePIDAndPortMismatch(t *testing.T) {
+	warnings := buildWarnings(warningSignals{
+		TaskOSPIDFile:  true,
+		TaskOSPIDPort:  4558,
+		TaskOSDetected: false,
+	})
+	joined := strings.Join(warnings, "\n")
+	if !strings.Contains(joined, "records port 4558") || !strings.Contains(joined, fmt.Sprintf("allowlisted port is %d", taskosPort)) {
+		t.Fatalf("missing port-mismatch warning: %v", warnings)
+	}
+	if !strings.Contains(joined, "stale") || !strings.Contains(joined, fmt.Sprintf("127.0.0.1:%d", taskosPort)) {
+		t.Fatalf("missing stale pid warning: %v", warnings)
+	}
+	if warnings := buildWarnings(warningSignals{TaskOSPIDFile: true, TaskOSPIDPort: taskosPort, TaskOSDetected: true}); len(warnings) != 0 {
+		t.Fatalf("expected no warning when the pid file matches a live service, got %v", warnings)
+	}
+}
+
+func TestBuildWarningsIdentityMismatch(t *testing.T) {
+	warnings := buildWarnings(warningSignals{
+		MagpieIdentity: "impostor",
+		TaskOSIdentity: "not-taskos",
+	})
+	joined := strings.Join(warnings, "\n")
+	if !strings.Contains(joined, `identifies itself as "impostor", not magpie`) {
+		t.Fatalf("missing Magpie identity warning: %v", warnings)
+	}
+	if !strings.Contains(joined, `identifies itself as "not-taskos", not plan-taskos`) {
+		t.Fatalf("missing TaskOS identity warning: %v", warnings)
+	}
+}
+
+func TestBuildWarningsUnverifiedProcessIdentity(t *testing.T) {
+	warnings := buildWarnings(warningSignals{Services: []ServiceInfo{
+		{Name: "magpie", Port: magpiePort, PID: 0, Owner: "", Signed: false, ExePath: `Z:\magpie\magpie.exe`},
+	}})
+	joined := strings.Join(warnings, "\n")
+	if !strings.Contains(joined, "owning process could not be verified") {
+		t.Fatalf("missing owner warning: %v", warnings)
+	}
+	if !strings.Contains(joined, "not Authenticode-verified") || !strings.Contains(joined, `Z:\magpie\magpie.exe`) {
+		t.Fatalf("missing signature warning: %v", warnings)
+	}
+}
+
+func TestProbePortMagpieHandshakeLiveShape(t *testing.T) {
+	// Shapes taken from a live Magpie: models is a count, mcp_hub is a boolean,
+	// and /v1/magpie/mcp answers with a servers array.
+	srv := serveJSON(t, map[string]string{
+		"/": `{"apis":["/v1/chat/completions","/v1/responses","/v1/messages","/mcp/magpie/hub"],` +
+			`"mcp_hub":true,"models":1432,"name":"magpie","pid":7572,"version":"0.1.5866"}`,
+		"/v1/models":     `{"data":[{"id":"group/fs"},{"id":"group/never-stuck"},{"id":"auto/gemini-flash-latest"}]}`,
+		"/v1/magpie/mcp": `{"servers":[{"name":"magpie-web-search","path":"/mcp/magpie/web-search"},{"name":"magpie-vision","path":"/mcp/magpie/vision"}]}`,
+	})
+	port := loopbackPort(t, srv.URL)
+
+	info, ok := probePort(port, "magpie")
+	if !ok {
+		t.Fatal("expected Magpie listener to be detected")
+	}
+	if info.Identity != "magpie" {
+		t.Fatalf("identity not captured: %q", info.Identity)
+	}
+	if info.Version != "0.1.5866" {
+		t.Fatalf("version not captured: %q", info.Version)
+	}
+	if info.PID != 7572 {
+		t.Fatalf("pid not captured: %d", info.PID)
+	}
+	if info.ModelsCount != 3 {
+		t.Fatalf("expected catalogue count 3, got %d", info.ModelsCount)
+	}
+	if len(info.Models) != 3 || info.Models[0] != "group/fs" {
+		t.Fatalf("models not captured: %v", info.Models)
+	}
+	if info.MCPHub != "/mcp/magpie/hub" {
+		t.Fatalf("mcp hub not normalized from boolean flag: %q", info.MCPHub)
+	}
+	if len(info.MCPServers) != 2 || info.MCPServers[0] != "magpie-web-search" {
+		t.Fatalf("mcp servers not captured: %v", info.MCPServers)
+	}
+	if len(info.APIs) != 4 {
+		t.Fatalf("apis not captured: %v", info.APIs)
+	}
+}
+
+func TestProbePortMagpieToleratesCountOnlyCatalogue(t *testing.T) {
+	srv := serveJSON(t, map[string]string{
+		"/": `{"mcp_hub":false,"models":1432,"name":"magpie","pid":1,"version":"9.9.9"}`,
+	})
+	info, ok := probePort(loopbackPort(t, srv.URL), "magpie")
+	if !ok {
+		t.Fatal("expected listener")
+	}
+	if info.Version != "9.9.9" || info.ModelsCount != 1432 {
+		t.Fatalf("count-only root not decoded: %+v", info)
+	}
+	if len(info.Models) != 0 {
+		t.Fatalf("no catalogue should be invented: %v", info.Models)
+	}
+	if info.MCPHub != "" {
+		t.Fatalf("expected no hub for mcp_hub=false: %q", info.MCPHub)
+	}
+}
+
+func TestProbePortMagpieCapsCatalogue(t *testing.T) {
+	ids := make([]string, 0, maxDiscoveryModels+50)
+	for i := 0; i < maxDiscoveryModels+50; i++ {
+		ids = append(ids, fmt.Sprintf(`{"id":"model-%d"}`, i))
+	}
+	srv := serveJSON(t, map[string]string{
+		"/v1/models": `{"data":[` + strings.Join(ids, ",") + `]}`,
+	})
+	info, ok := probePort(loopbackPort(t, srv.URL), "magpie")
+	if !ok {
+		t.Fatal("expected listener")
+	}
+	if len(info.Models) != maxDiscoveryModels {
+		t.Fatalf("expected catalogue capped at %d, got %d", maxDiscoveryModels, len(info.Models))
+	}
+	if info.ModelsCount != maxDiscoveryModels+50 {
+		t.Fatalf("expected true total %d, got %d", maxDiscoveryModels+50, info.ModelsCount)
+	}
+}
+
+func TestProbePortTaskOSHandshakeFiltersMutationEndpoints(t *testing.T) {
+	srv := serveJSON(t, map[string]string{
+		"/healthz": `{"service":"plan-taskos-observatory","status":"ok","version":"1.3.0"}`,
+		"/.well-known/mw-capabilities": `{"capabilities":["read-only","proofs"],"endpoints":[` +
+			`"/healthz","/api/snapshot","/api/automation/status","/api/claims","POST /api/execute","/v1/sync/push"]}`,
+	})
+	info, ok := probePort(loopbackPort(t, srv.URL), "taskos")
+	if !ok {
+		t.Fatal("expected TaskOS listener")
+	}
+	if info.Identity != "plan-taskos-observatory" || info.Version != "1.3.0" {
+		t.Fatalf("identity/version not captured: %+v", info)
+	}
+	if !taskosReadOnlyEndpoint("/api/automation/status") {
+		t.Fatal("automation status must be allowlisted")
+	}
+	joined := strings.Join(info.Endpoints, "|")
+	for _, mutation := range []string{"/api/execute", "/api/claims", "/v1/sync/push"} {
+		if strings.Contains(joined, mutation) {
+			t.Fatalf("mutation endpoint %q advertised by radar: %v", mutation, info.Endpoints)
+		}
+	}
+	if !strings.Contains(joined, "/api/automation/status") || !strings.Contains(joined, "/api/snapshot") {
+		t.Fatalf("read-only endpoints not advertised: %v", info.Endpoints)
+	}
+}
+
+func TestProbePortOllamaHandshake(t *testing.T) {
+	srv := serveJSON(t, map[string]string{
+		"/api/tags": `{"models":[{"name":"llama3.2:latest","model":"llama3.2:latest"},{"name":"qwen2.5:7b"}]}`,
+	})
+	info, ok := probePort(loopbackPort(t, srv.URL), "ollama")
+	if !ok {
+		t.Fatal("expected Ollama listener")
+	}
+	if info.Identity != "ollama" {
+		t.Fatalf("expected ollama identity, got %q", info.Identity)
+	}
+	if len(info.Models) != 2 || info.Models[0] != "llama3.2:latest" || info.Models[1] != "qwen2.5:7b" {
+		t.Fatalf("ollama models not captured: %v", info.Models)
+	}
+	if info.ModelsCount != 2 {
+		t.Fatalf("expected count 2, got %d", info.ModelsCount)
+	}
+}
+
+func TestProbePortLMStudioHandshake(t *testing.T) {
+	srv := serveJSON(t, map[string]string{
+		"/v1/models": `{"data":[{"id":"local-model","owned_by":"organization_owner"}]}`,
+	})
+	info, ok := probePort(loopbackPort(t, srv.URL), "lmstudio")
+	if !ok {
+		t.Fatal("expected LM Studio listener")
+	}
+	if info.Identity != "lmstudio" {
+		t.Fatalf("expected lmstudio identity, got %q", info.Identity)
+	}
+	if len(info.Models) != 1 || info.Models[0] != "local-model" {
+		t.Fatalf("lmstudio models not captured: %v", info.Models)
+	}
+}
+
+func TestProbePortRejectsUnreachablePort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	port := loopbackPort(t, srv.URL)
+	srv.Close()
+	if _, ok := probePort(port, "magpie"); ok {
+		t.Fatal("expected a closed port to be reported as absent")
+	}
+}
+
+func TestHandshakeSurvivesMalformedBody(t *testing.T) {
+	srv := serveJSON(t, map[string]string{
+		"/":         `not json at all`,
+		"/healthz":  `{"service":`,
+		"/api/tags": `[]`,
+	})
+	port := loopbackPort(t, srv.URL)
+	for _, name := range []string{"magpie", "taskos", "ollama"} {
+		info, ok := probePort(port, name)
+		if !ok {
+			t.Fatalf("%s: expected listener", name)
+		}
+		if info.Name != name || info.Port != port {
+			t.Fatalf("%s: base identity clobbered: %+v", name, info)
+		}
+	}
+}
+
+func TestCollectWarningSignalsReadsLiveHostWithoutMutation(t *testing.T) {
+	signals := collectWarningSignals(Services{})
+	// The query is read-only and platform dependent; the only invariant is that
+	// a non-loopback bind, if reported, names the Magpie port.
+	if signals.MagpieNonLoopbackBind != "" && !strings.HasSuffix(signals.MagpieNonLoopbackBind, fmt.Sprintf(":%d", magpiePort)) {
+		t.Fatalf("unexpected non-loopback bind %q", signals.MagpieNonLoopbackBind)
+	}
+	if signals.TaskOSPIDPort < 0 || signals.TaskOSPIDPort > 65535 {
+		t.Fatalf("pid file reports an invalid TCP port %d", signals.TaskOSPIDPort)
+	}
 }

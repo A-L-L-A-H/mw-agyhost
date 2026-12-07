@@ -30,14 +30,6 @@ builds:
     goarch: [amd64, arm64]
     ldflags:
       - -s -w -buildid= -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Version={{.Version}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Commit={{.Commit}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.BuildTime={{.Date}}
-  - id: agy-host-elevated
-    main: ./cmd/agy-host-elevated
-    binary: agy-host-elevated
-    env: [CGO_ENABLED=0]
-    goos: [windows]
-    goarch: [amd64, arm64]
-    ldflags:
-      - -s -w -buildid= -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Version={{.Version}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.Commit={{.Commit}} -X github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo.BuildTime={{.Date}}
 archives:
   - id: default
     formats: [zip]

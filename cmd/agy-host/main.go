@@ -14,6 +14,7 @@ import (
 	"github.com/A-L-L-A-H/mw-agyhost/internal/config"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/daemon"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/discovery"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/instance"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/taskos"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/tray"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/webhost"
@@ -73,9 +74,45 @@ func daemonStatePresent(dataDir string) bool {
 	return false
 }
 
+// run acquires the single-instance slot and returns the release function.
+//
+// It is split out of main so the behaviour can be exercised in a test without
+// starting the daemon, the WebHost or the tray.
+func run() (release func(), err error) {
+	return runWithName(instance.DefaultName)
+}
+
+// runWithName is the testable core of run. A distinct name keeps tests away
+// from the real production slot, so they cannot be blocked by (or block) a
+// running agy-host.exe.
+func runWithName(name string) (release func(), err error) {
+	guard, err := instance.Acquire(name)
+	if err != nil {
+		return nil, err
+	}
+	return guard.Release, nil
+}
+
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+
+	// Claim the single-instance slot before anything else is started, so a
+	// second launch cannot add a second tray icon or race the first one for
+	// the WebHost port. The slot is taken before the daemon and the WebHost
+	// come up, and it is released when this process exits. Later os.Exit calls
+	// bypass deferred cleanup, but the OS closes this process's handles on
+	// exit, so the named mutex slot is still reclaimed.
+	release, err := run()
+	if err != nil {
+		if errors.Is(err, instance.ErrAlreadyRunning) {
+			fmt.Println("agy-host is already running")
+			os.Exit(0)
+		}
+		fmt.Fprintln(os.Stderr, "single-instance guard:", err)
+		os.Exit(1)
+	}
+	defer release()
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -124,7 +161,7 @@ func main() {
 		tray.ActionApprovals:    func() { app.OpenURL(host.web.Addr() + "/approvals") },
 		tray.ActionReport:       func() { app.OpenURL(host.web.Addr() + "/report") },
 		tray.ActionSettings:     func() { app.OpenURL(host.web.Addr() + "/settings") },
-		tray.ActionDoctor:       func() { app.OpenURL(host.web.Addr() + "/settings") },
+		tray.ActionDoctor:       func() { app.OpenURL(host.web.Addr() + "/doctor") },
 		tray.ActionQuit:         cancel,
 	}
 	for _, action := range app.Menu().Actions() {

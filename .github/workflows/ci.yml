@@ -3,16 +3,35 @@ name: ci
 on:
   push:
     branches: [main, dev]
+    paths:
+      - '**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/**'
+      - 'scripts/**'
+      - 'deploy/**'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
   pull_request:
-    branches: [main]
-    paths-ignore:
-      - 'CHANGELOG.md'
-      - '.release-please-manifest.json'
+    branches: [main, dev]
+    paths:
+      - '**/*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/**'
+      - 'scripts/**'
+      - 'deploy/**'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
 
 permissions:
   contents: read
   security-events: write
   actions: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   go:
@@ -20,6 +39,19 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-latest]
+        include:
+          - os: ubuntu-24.04
+            goos: linux
+            goarch: amd64
+          - os: windows-latest
+            goos: windows
+            goarch: amd64
+          - os: ubuntu-24.04
+            goos: windows
+            goarch: amd64
+          - os: ubuntu-24.04
+            goos: windows
+            goarch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -62,6 +94,8 @@ jobs:
         env:
           GOMAXPROCS: '1'
           CGO_ENABLED: '0'
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         run: go build -p=1 ./...
       - name: Gitleaks
         run: |
@@ -69,7 +103,7 @@ jobs:
           gitleaks detect --source=. --no-git --exit-code 0
 
   race:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, default]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -92,7 +126,7 @@ jobs:
           fi
 
   security:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, default]
     timeout-minutes: 20
     permissions:
       contents: read
@@ -164,7 +198,7 @@ jobs:
           if-no-files-found: ignore
 
   docker-validate:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, default]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -176,31 +210,8 @@ jobs:
       - name: Validate docker-compose
         run: docker compose config --quiet
 
-  windows-cross-build:
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@41dfa10bad2bb2ae585af6ee5bb4d7d973ad74ed # v5.1.0
-        with:
-          go-version: '1.27'
-          cache: true
-      - name: Cross-build Windows ${{ matrix.arch }}
-        env:
-          GOMAXPROCS: '1'
-          CGO_ENABLED: '0'
-          GOOS: windows
-          GOARCH: ${{ matrix.arch }}
-        run: go build -p=1 ./...
-
   commitlint:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, default]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -233,7 +244,7 @@ jobs:
           fi
 
   e2e:
-    needs: [go, race, security, docker-validate, windows-cross-build]
+    needs: [go, race, security, docker-validate]
     runs-on: windows-latest
     timeout-minutes: 15
     if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -259,10 +270,10 @@ jobs:
           CGO_ENABLED: '0'
         run: go test -p=1 -count=1 -tags=e2e_windows ./tests/e2e/...
 
-  adversarial:
+  linux-suites:
     needs: [go]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    runs-on: [self-hosted, Linux, X64, default]
+    timeout-minutes: 45
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -277,39 +288,11 @@ jobs:
           GOMAXPROCS: '1'
           CGO_ENABLED: '0'
         run: go test -p=1 -count=1 -tags='adversarial' ./tests/adversarial/...
-
-  accessibility:
-    needs: [go]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@41dfa10bad2bb2ae585af6ee5bb4d7d973ad74ed # v5.1.0
-        with:
-          go-version: '1.27'
-          cache: true
       - name: Run accessibility tests
         env:
           GOMAXPROCS: '1'
           CGO_ENABLED: '0'
         run: go test -p=1 -count=1 -tags='accessibility' ./tests/accessibility/...
-
-  integration:
-    needs: [go, race, security, docker-validate, windows-cross-build]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@41dfa10bad2bb2ae585af6ee5bb4d7d973ad74ed # v5.1.0
-        with:
-          go-version: '1.27'
-          cache: true
       - name: Run integration tests
         env:
           GOMAXPROCS: '1'
@@ -317,8 +300,8 @@ jobs:
         run: go test -p=1 -count=1 -tags=integration ./tests/integration/...
 
   determinism:
-    needs: [go, race, security, docker-validate, windows-cross-build]
-    runs-on: ubuntu-24.04
+    needs: [go, race, security, docker-validate]
+    runs-on: [self-hosted, Linux, X64, default]
     timeout-minutes: 10
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
@@ -340,10 +323,43 @@ jobs:
           go build -p=1 -trimpath -ldflags="-s -w -buildid=" -o "${{ runner.temp }}/det/agy-hostd-det2" ./cmd/agy-hostd
           diff "${{ runner.temp }}/det/agy-hostd-det1" "${{ runner.temp }}/det/agy-hostd-det2" && echo "Reproducible build OK"
 
+  windows-installer-validate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: [go, race, security, docker-validate, commitlint, e2e, linux-suites]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@41dfa10bad2bb2ae585af6ee5bb4d7d973ad74ed # v5.1.0
+        with:
+          go-version: '1.27'
+          cache: true
+      - name: Build stage binaries
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\stage | Out-Null
+          foreach ($cmd in @('agy-host','agy-hostd','agy-hostctl')) {
+            go build -trimpath -ldflags "-s -w -buildid=" -o "dist\stage\$cmd.exe" "./cmd/$cmd"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          (Get-FileHash dist\stage\*.exe -Algorithm SHA256) | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content dist\stage\checksums.txt
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Compile installer (validation only, not published)
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=0.0.0-ci" "/DSourceDir=$((Get-Location).Path)\dist\stage" deploy\inno\agyhost.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   promote-dev-to-main:
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-    needs: [go, race, security, docker-validate, windows-cross-build, commitlint, e2e, adversarial, accessibility, integration]
-    runs-on: ubuntu-24.04
+    needs: [go, race, security, docker-validate, commitlint, e2e, linux-suites, windows-installer-validate]
+    runs-on: [self-hosted, Linux, X64, default]
     timeout-minutes: 10
     concurrency:
       group: cd-promote-main
@@ -409,7 +425,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-    needs: [promote-dev-to-main]
+    needs: [promote-dev-to-main, windows-installer-validate]
     uses: ./.github/workflows/release.yml
     permissions:
       contents: write

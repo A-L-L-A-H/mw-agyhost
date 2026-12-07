@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,11 +28,14 @@ type ServiceInfo struct {
 	Owner        string   `json:"owner"`
 	Signed       bool     `json:"signed"`
 	VerifiedAt   string   `json:"verified_at"`
+	Identity     string   `json:"identity,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
 	Endpoints    []string `json:"endpoints,omitempty"`
 	Models       []string `json:"models,omitempty"`
+	ModelsCount  int      `json:"models_count,omitempty"`
 	APIs         []string `json:"apis,omitempty"`
 	MCPHub       string   `json:"mcp_hub,omitempty"`
+	MCPServers   []string `json:"mcp_servers,omitempty"`
 	Version      string   `json:"version,omitempty"`
 }
 
@@ -127,6 +131,13 @@ const (
 	lmstudioPort = 1234
 
 	taskosHKCURunValue = "MoonWitnessPlanTaskOS"
+
+	// maxDiscoveryModels bounds the model list persisted into discovery.json.
+	// Magpie currently advertises >1400 models with ~1 MB of metadata; the
+	// full catalogue stays available through chat.Client.GetModels, so the
+	// radar keeps only an identity-sized sample and records the true total in
+	// ServiceInfo.ModelsCount.
+	maxDiscoveryModels = 256
 )
 
 // taskosReadOnlyEndpoints is the allowlist of TaskOS endpoints the radar may
@@ -385,7 +396,7 @@ func (r *Radar) scanOnce() {
 	// Startup entries and warnings are Windows-only signals.
 	if runtime.GOOS == "windows" {
 		startup = detectStartupEntries()
-		warnings = append(warnings, detectWarnings()...)
+		warnings = append(warnings, buildWarnings(collectWarningSignals(services))...)
 	}
 
 	next.Ports = ports
@@ -441,18 +452,22 @@ func probePort(port int, name string) (ServiceInfo, bool) {
 	case "ollama":
 		info.Capabilities = []string{"chat", "embeddings", "models"}
 		info.Endpoints = []string{"GET /api/tags", "POST /api/chat", "POST /api/embeddings"}
+		handshakeOllama(&info)
 	case "lmstudio":
 		info.Capabilities = []string{"chat", "models"}
 		info.Endpoints = []string{"GET /v1/models", "POST /v1/chat/completions"}
+		handshakeLMStudio(&info)
 	}
 
 	return info, true
 }
 
 // httpGetJSON performs a strict loopback-only GET and decodes JSON into dst.
+// The timeout is bounded so a hung local service can never stall a scan, but it
+// is generous enough for the Magpie catalogue, whose /v1/models body is ~1 MB.
 func httpGetJSON(port int, path string, dst any) error {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	client := &http.Client{Timeout: 400 * time.Millisecond}
+	client := &http.Client{Timeout: 750 * time.Millisecond}
 	url := fmt.Sprintf("http://%s%s", addr, path)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -470,18 +485,24 @@ func httpGetJSON(port int, path string, dst any) error {
 }
 
 func handshakeMagpie(info *ServiceInfo) {
-	// GET / -> name, version, pid, models, apis, mcp_hub
+	// GET / -> name, version, pid, models, apis, mcp_hub.
+	//
+	// The shapes are not stable across Magpie builds: `models` is an array in
+	// older releases and a plain count in current ones, and `mcp_hub` is a
+	// boolean in current releases while older ones returned a path. Decoding
+	// into typed fields made the whole handshake fail with a JSON type error on
+	// the live service, so both fields are read as raw JSON and normalized.
 	var root struct {
-		Name    string   `json:"name"`
-		Version string   `json:"version"`
-		PID     int      `json:"pid"`
-		Models  []string `json:"models"`
-		APIs    []string `json:"apis"`
-		MCPHub  string   `json:"mcp_hub"`
+		Name    string          `json:"name"`
+		Version string          `json:"version"`
+		PID     int             `json:"pid"`
+		Models  json.RawMessage `json:"models"`
+		APIs    []string        `json:"apis"`
+		MCPHub  json.RawMessage `json:"mcp_hub"`
 	}
 	if err := httpGetJSON(info.Port, "/", &root); err == nil {
 		if root.Name != "" {
-			info.Name = root.Name
+			info.Identity = root.Name
 		}
 		if root.Version != "" {
 			info.Version = root.Version
@@ -489,40 +510,36 @@ func handshakeMagpie(info *ServiceInfo) {
 		if root.PID != 0 {
 			info.PID = root.PID
 		}
-		if len(root.Models) > 0 {
-			info.Models = root.Models
+		if ids, count := parseMagpieModels(root.Models); len(ids) > 0 || count > 0 {
+			if len(ids) > 0 {
+				info.Models = capModelIDs(ids)
+			}
+			info.ModelsCount = count
 		}
 		if len(root.APIs) > 0 {
 			info.APIs = root.APIs
 		}
-		if root.MCPHub != "" {
-			info.MCPHub = root.MCPHub
+		if hub := parseMagpieMCPHub(root.MCPHub, root.APIs); hub != "" {
+			info.MCPHub = hub
 		}
 	}
 
-	// GET /v1/models
-	var modelsResp struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := httpGetJSON(info.Port, "/v1/models", &modelsResp); err == nil {
-		ids := make([]string, 0, len(modelsResp.Data))
-		for _, m := range modelsResp.Data {
-			if m.ID != "" {
-				ids = append(ids, m.ID)
-			}
-		}
-		if len(ids) > 0 {
-			info.Models = ids
-		}
+	// GET /v1/models is authoritative for the catalogue; it is capped so the
+	// persisted state stays small while ModelsCount keeps the real total.
+	if ids, err := fetchOpenAIModelIDs(info.Port); err == nil && len(ids) > 0 {
+		info.ModelsCount = len(ids)
+		info.Models = capModelIDs(ids)
 	}
 
-	// GET /v1/magpie/mcp
+	// GET /v1/magpie/mcp advertises the MCP servers this Magpie exposes.
 	var mcpResp struct {
-		Hub   string `json:"hub"`
-		URL   string `json:"url"`
-		Tools []any  `json:"tools"`
+		Hub     string `json:"hub"`
+		URL     string `json:"url"`
+		Servers []struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+		} `json:"servers"`
+		Tools []any `json:"tools"`
 	}
 	if err := httpGetJSON(info.Port, "/v1/magpie/mcp", &mcpResp); err == nil {
 		if mcpResp.Hub != "" {
@@ -530,6 +547,173 @@ func handshakeMagpie(info *ServiceInfo) {
 		} else if mcpResp.URL != "" {
 			info.MCPHub = mcpResp.URL
 		}
+		servers := make([]string, 0, len(mcpResp.Servers))
+		for _, server := range mcpResp.Servers {
+			name := strings.TrimSpace(server.Name)
+			if name == "" {
+				name = strings.TrimSpace(server.Path)
+			}
+			if name != "" {
+				servers = append(servers, name)
+			}
+		}
+		if len(servers) > 0 {
+			info.MCPServers = servers
+		}
+	}
+}
+
+// parseMagpieModels accepts either a model array or a model count.
+func parseMagpieModels(raw json.RawMessage) ([]string, int) {
+	// Trim the raw bytes rather than string(raw): the catalogue can be ~1 MB and
+	// copying it into a string just to skip whitespace dominates probe cost.
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, 0
+	}
+	if trimmed[0] == '[' {
+		var ids []string
+		if err := json.Unmarshal(raw, &ids); err == nil {
+			return ids, len(ids)
+		}
+		var entries []struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &entries); err == nil {
+			ids = make([]string, 0, len(entries))
+			for _, entry := range entries {
+				if entry.ID != "" {
+					ids = append(ids, entry.ID)
+				}
+			}
+			return ids, len(ids)
+		}
+		return nil, 0
+	}
+	var count int
+	if err := json.Unmarshal(raw, &count); err == nil {
+		return nil, count
+	}
+	return nil, 0
+}
+
+// parseMagpieMCPHub normalizes the mcp_hub field, which is currently a boolean
+// flag. When it is set the hub path is taken from the advertised API list.
+func parseMagpieMCPHub(raw json.RawMessage, apis []string) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("false")) {
+		return ""
+	}
+	if bytes.Equal(trimmed, []byte("true")) {
+		for _, api := range apis {
+			if strings.HasPrefix(api, "/mcp/") && strings.HasSuffix(api, "/hub") {
+				return api
+			}
+		}
+		return ""
+	}
+	var path string
+	if err := json.Unmarshal(raw, &path); err == nil {
+		return strings.TrimSpace(path)
+	}
+	return ""
+}
+
+// capModelIDs bounds the persisted catalogue size.
+func capModelIDs(ids []string) []string {
+	if len(ids) > maxDiscoveryModels {
+		return ids[:maxDiscoveryModels]
+	}
+	return ids
+}
+
+// fetchOpenAIModelIDs reads the OpenAI-compatible model catalogue.
+func fetchOpenAIModelIDs(port int) ([]string, error) {
+	var payload struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		Models []struct {
+			ID string `json:"id"`
+		} `json:"models"`
+	}
+	if err := httpGetJSON(port, "/v1/models", &payload); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(payload.Data)+len(payload.Models))
+	for _, m := range payload.Data {
+		if m.ID != "" {
+			ids = append(ids, m.ID)
+		}
+	}
+	for _, m := range payload.Models {
+		if m.ID != "" {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids, nil
+}
+
+// handshakeOllama reads the Ollama tag catalogue. /api/tags is unique to
+// Ollama's native API, so a successful decode is an identity signal.
+func handshakeOllama(info *ServiceInfo) {
+	var tags struct {
+		Models []struct {
+			Name  string `json:"name"`
+			Model string `json:"model"`
+		} `json:"models"`
+	}
+	if err := httpGetJSON(info.Port, "/api/tags", &tags); err != nil {
+		return
+	}
+	ids := make([]string, 0, len(tags.Models))
+	for _, m := range tags.Models {
+		id := strings.TrimSpace(m.Model)
+		if id == "" {
+			id = strings.TrimSpace(m.Name)
+		}
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	info.Identity = "ollama"
+	info.ModelsCount = len(ids)
+	if len(ids) > 0 {
+		info.Models = capModelIDs(ids)
+	}
+}
+
+// handshakeLMStudio reads the OpenAI-compatible catalogue on LM Studio. The
+// endpoint shape alone is not an identity proof, so the reported identity stays
+// generic unless the payload carries LM Studio's organization marker.
+func handshakeLMStudio(info *ServiceInfo) {
+	var payload struct {
+		Data []struct {
+			ID      string `json:"id"`
+			OwnedBy string `json:"owned_by"`
+		} `json:"data"`
+	}
+	if err := httpGetJSON(info.Port, "/v1/models", &payload); err != nil {
+		return
+	}
+	ids := make([]string, 0, len(payload.Data))
+	ownedByLMStudio := false
+	for _, m := range payload.Data {
+		if m.ID != "" {
+			ids = append(ids, m.ID)
+		}
+		if strings.EqualFold(m.OwnedBy, "organization_owner") {
+			ownedByLMStudio = true
+		}
+	}
+	if ownedByLMStudio {
+		info.Identity = "lmstudio"
+	} else {
+		info.Identity = "openai-compatible"
+	}
+	info.ModelsCount = len(ids)
+	if len(ids) > 0 {
+		info.Models = capModelIDs(ids)
 	}
 }
 
@@ -537,11 +721,15 @@ func handshakeTaskOS(info *ServiceInfo) {
 	// GET /healthz then /.well-known/mw-capabilities
 	var health struct {
 		Status  string `json:"status"`
+		Service string `json:"service"`
 		Version string `json:"version"`
 	}
 	if err := httpGetJSON(info.Port, "/healthz", &health); err == nil {
 		if health.Version != "" {
 			info.Version = health.Version
+		}
+		if health.Service != "" {
+			info.Identity = health.Service
 		}
 	}
 	var caps struct {
@@ -622,16 +810,108 @@ func detectStartupEntries() []StartupInfo {
 	return entries
 }
 
-// detectWarnings reports known host signals. It never dials or mutates.
-func detectWarnings() []string {
+// warningSignals collects the host observations that decide discovery
+// warnings. It is a plain data holder so warning assembly can be tested
+// deterministically without reading the live host.
+type warningSignals struct {
+	MagpieNonLoopbackBind string
+	MagpieIdentity        string
+	TaskOSHKCURun         bool
+	TaskOSScheduledTask   bool
+	TaskOSPIDFile         bool
+	TaskOSPIDPort         int
+	TaskOSDetected        bool
+	TaskOSIdentity        string
+	Services              []ServiceInfo
+}
+
+// buildWarnings converts observed signals into stable, user-facing warnings.
+// Pure: no dials, no registry reads, no mutation.
+func buildWarnings(s warningSignals) []string {
 	warnings := []string{}
-	if bind := detectNonLoopbackBinding(magpiePort); bind != "" {
-		warnings = append(warnings, fmt.Sprintf("Magpie non-loopback binding detected at %s; only 127.0.0.1 is probed and non-loopback access is refused", bind))
+	if s.MagpieNonLoopbackBind != "" {
+		warnings = append(warnings, fmt.Sprintf("Magpie non-loopback binding detected at %s; only 127.0.0.1 is probed and non-loopback access is refused", s.MagpieNonLoopbackBind))
 	}
-	if hasHKCURun(taskosHKCURunValue) && !hasScheduledTask(taskosHKCURunValue) {
+	if s.MagpieIdentity != "" && !strings.EqualFold(s.MagpieIdentity, "magpie") {
+		warnings = append(warnings, fmt.Sprintf("service on 127.0.0.1:%d identifies itself as %q, not magpie", magpiePort, s.MagpieIdentity))
+	}
+	if s.TaskOSHKCURun && !s.TaskOSScheduledTask {
 		warnings = append(warnings, fmt.Sprintf("TaskOS HKCU Run entry %q exists without a matching scheduled task", taskosHKCURunValue))
 	}
+	if s.TaskOSPIDFile {
+		if s.TaskOSPIDPort != 0 && s.TaskOSPIDPort != taskosPort {
+			warnings = append(warnings, fmt.Sprintf("TaskOS observatory.pid records port %d but the allowlisted port is %d", s.TaskOSPIDPort, taskosPort))
+		}
+		if !s.TaskOSDetected {
+			warnings = append(warnings, fmt.Sprintf("TaskOS observatory.pid is stale: nothing is listening on 127.0.0.1:%d", taskosPort))
+		}
+	}
+	if s.TaskOSIdentity != "" && !strings.Contains(strings.ToLower(s.TaskOSIdentity), "plan-taskos") {
+		warnings = append(warnings, fmt.Sprintf("service on 127.0.0.1:%d identifies itself as %q, not plan-taskos", taskosPort, s.TaskOSIdentity))
+	}
+	for _, svc := range s.Services {
+		if svc.PID == 0 || svc.Owner == "" {
+			warnings = append(warnings, fmt.Sprintf("%s on 127.0.0.1:%d: owning process could not be verified (pid=%d)", svc.Name, svc.Port, svc.PID))
+		}
+		if !svc.Signed {
+			binary := svc.ExePath
+			if binary == "" {
+				binary = svc.Name
+			}
+			warnings = append(warnings, fmt.Sprintf("%s on 127.0.0.1:%d is not Authenticode-verified: %s", svc.Name, svc.Port, binary))
+		}
+	}
 	return warnings
+}
+
+// collectWarningSignals gathers the live host signals. Every read is
+// read-only: a listener-table query, two registry/task queries, and the TaskOS
+// pid file. Nothing here dials a non-loopback address or mutates state.
+func collectWarningSignals(services Services) warningSignals {
+	signals := warningSignals{
+		MagpieNonLoopbackBind: detectNonLoopbackBinding(magpiePort),
+		TaskOSHKCURun:         hasHKCURun(taskosHKCURunValue),
+		TaskOSScheduledTask:   hasScheduledTask(taskosHKCURunValue),
+		Services:              services,
+	}
+	if record, ok := readObservatoryPID(); ok {
+		signals.TaskOSPIDFile = true
+		signals.TaskOSPIDPort = record.Port
+	}
+	for _, svc := range services {
+		switch {
+		case svc.Name == "magpie" || svc.Port == magpiePort:
+			signals.MagpieIdentity = svc.Identity
+		case svc.Name == "taskos" || svc.Port == taskosPort:
+			signals.TaskOSIdentity = svc.Identity
+			signals.TaskOSDetected = true
+		}
+	}
+	return signals
+}
+
+// observatoryPIDRecord is the TaskOS observatory pid file.
+type observatoryPIDRecord struct {
+	PID      int    `json:"pid"`
+	Port     int    `json:"port"`
+	Host     string `json:"host"`
+	RepoRoot string `json:"repoRoot"`
+}
+
+// readObservatoryPID reports whether the pid file exists and what it records.
+// An unparsable file still counts as present so the stale-state warning fires.
+func readObservatoryPID() (observatoryPIDRecord, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return observatoryPIDRecord{}, false
+	}
+	b, err := os.ReadFile(filepath.Join(home, ".plan-taskos", "observatory.pid"))
+	if err != nil {
+		return observatoryPIDRecord{}, false
+	}
+	var record observatoryPIDRecord
+	_ = json.Unmarshal(b, &record)
+	return record, true
 }
 
 // detectNonLoopbackBinding inspects the local TCP listener table and returns

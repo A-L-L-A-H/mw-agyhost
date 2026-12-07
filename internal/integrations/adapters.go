@@ -38,6 +38,10 @@ type Capabilities struct {
 	Version   string   `json:"version"`
 	Models    []string `json:"models,omitempty"`
 	Endpoints []string `json:"endpoints,omitempty"`
+	// LatencyMS is the observed round-trip time of the probe that produced
+	// this capability snapshot, in milliseconds. It is nil when the probe did
+	// not complete, so the UI can distinguish "not measured" from "0 ms".
+	LatencyMS *int64 `json:"latency_ms,omitempty"`
 }
 
 // AdapterRegistry manages local AI server adapters.
@@ -223,12 +227,15 @@ func (a *Adapter) ChatCompletion(ctx context.Context, messages []map[string]stri
 func (r *AdapterRegistry) MCPCapabilities(ctx context.Context) map[string]Capabilities {
 	caps := make(map[string]Capabilities, len(r.adapters))
 	for name, adapter := range r.adapters {
+		start := time.Now()
 		models, _ := adapter.ListModels(ctx)
+		elapsed := time.Since(start).Milliseconds()
 		caps[name] = Capabilities{
 			Name:      name,
 			Version:   "1.0.0",
 			Models:    models,
 			Endpoints: []string{adapter.BaseURL + adapter.ModelsPath, adapter.BaseURL + adapter.ChatPath},
+			LatencyMS: &elapsed,
 		}
 	}
 	return caps

@@ -16,16 +16,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/A-L-L-A-H/mw-agyhost/internal/approvals"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/chat"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/config"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/discovery"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/integrations"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/policy"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/report"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/security"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/store"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/taskos"
 )
 
@@ -41,6 +45,7 @@ var pageTemplates = map[string]string{
 	"/report":       "pages/report.html",
 	"/settings":     "pages/settings.html",
 	"/mesh":         "pages/mesh.html",
+	"/doctor":       "pages/doctor.html",
 }
 
 // publicPages is the set of routes that receive the session cookie instead of
@@ -55,6 +60,7 @@ var publicPages = map[string]bool{
 	"/report":       true,
 	"/settings":     true,
 	"/mesh":         true,
+	"/doctor":       true,
 }
 
 // publicAssetPrefix marks the embedded static asset tree as publicly
@@ -167,12 +173,16 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/report", s.handlePage)
 	mux.HandleFunc("/settings", s.handlePage)
 	mux.HandleFunc("/mesh", s.handlePage)
+	mux.HandleFunc("/doctor", s.handlePage)
 	mux.HandleFunc("/assets/", s.handleAsset)
 	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/csrf", s.handleCSRF)
 	mux.HandleFunc("/api/discovery", s.handleDiscovery)
 	mux.HandleFunc("/api/taskos", s.handleTaskOS)
 	mux.HandleFunc("/api/chat", s.handleChat)
+	mux.HandleFunc("/api/chat/models", s.handleChatModels)
+	mux.HandleFunc("/api/chat/history", s.handleChatHistory)
 	mux.HandleFunc("/api/approvals", s.handleApprovals)
 	mux.HandleFunc("/api/approvals/decision", s.handleApprovalDecision)
 	mux.HandleFunc("/api/report", s.handleReport)
@@ -181,6 +191,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/integrations", s.handleIntegrations)
 	mux.HandleFunc("/api/integrations/capabilities", s.handleIntegrationCapabilities)
 	mux.HandleFunc("/api/integrations/refresh", s.handleIntegrationRefresh)
+	mux.HandleFunc("/api/integrations/observatory/start", s.handleObservatoryStart)
 	mux.HandleFunc("/.well-known/agy-capabilities", s.handleCapabilities)
 
 	s.http = &http.Server{Handler: s.authMiddleware(mux), ReadHeaderTimeout: 5 * time.Second}
@@ -189,12 +200,19 @@ func (s *Server) Start(ctx context.Context) error {
 		_ = s.http.Close()
 	}()
 	go func() { _ = s.http.Serve(ln) }()
+
+	// Load chat session history into memory on startup.
+	if err := DefaultChatSessionMgr.Start(ctx); err != nil {
+		return fmt.Errorf("start chat session manager: %w", err)
+	}
+
 	return nil
 }
 
 func (s *Server) Addr() string { return s.addr }
 
 func (s *Server) Stop() error {
+	_ = DefaultChatSessionMgr.Stop()
 	if s.http != nil {
 		return s.http.Close()
 	}
@@ -439,6 +457,78 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true, "address": s.addr, "posture": "local-first-read-only", "kill_switch": s.killSwitchActive()})
 }
 
+// configView is the read-only, non-secret projection of the host configuration
+// that the Settings page renders. Every field is a display value read from the
+// local configuration: API keys, tokens, passwords, and provider URLs are
+// deliberately absent, and no field is derived from anything but config.Config.
+type configView struct {
+	// SafetyTier is the normalized safety tier name (for example
+	// "Tier0-silent-read-only"). It is a label, not an action tier.
+	SafetyTier string `json:"safety_tier"`
+	// Egress is the egress posture ("deny" under the fail-closed policy).
+	Egress string `json:"egress"`
+	// MutationsAllowed reports whether the policy permits host mutations.
+	MutationsAllowed bool `json:"mutations_allowed"`
+	// KillSwitch reports the daemon-owned kill-switch state.
+	KillSwitch bool `json:"kill_switch"`
+	// Telemetry reports whether telemetry is enabled (always false by policy).
+	Telemetry bool `json:"telemetry"`
+	// LoopbackOnly reports whether chat traffic is restricted to loopback.
+	LoopbackOnly bool `json:"loopback_only"`
+	// ReportSchedule is the configured local daily-report time (for example
+	// "08:00"), and ReportEnabled reports whether reporting is switched on.
+	ReportSchedule string `json:"report_schedule"`
+	ReportEnabled  bool   `json:"report_enabled"`
+	// ChatBackend is the configured default chat provider name.
+	ChatBackend string `json:"chat_backend"`
+	// DataDir is the configured host data directory path.
+	DataDir string `json:"data_dir"`
+}
+
+// handleConfig serves a read-only summary of the local host configuration.
+//
+// It is deliberately narrow: GET only, no mutation path, and no secret
+// material. The response contains only display fields that exist in
+// config.Config — API keys, tokens, passwords and provider URLs (which may
+// embed credentials) are never included. When the configuration cannot be
+// read, the endpoint reports the safe defaults rather than failing open.
+func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// config.Load falls back to the fail-closed defaults when no config file
+	// exists yet, so the endpoint always has truthful values to report. It
+	// performs the same schema normalization the daemon performs at startup,
+	// so the reported posture is exactly the posture the daemon runs under
+	// (never a stale or unsafe value straight from the file).
+	cfg, err := config.Load()
+	if err != nil {
+		cfg = config.Default()
+	}
+
+	view := configView{
+		SafetyTier:       policy.Tier(cfg.Safety.SafetyTier).String(),
+		Egress:           cfg.Safety.Egress,
+		MutationsAllowed: cfg.Safety.AllowMutations,
+		KillSwitch:       s.killSwitchActive(),
+		Telemetry:        cfg.Safety.Telemetry,
+		LoopbackOnly:     cfg.Chat.LoopbackOnly,
+		ReportSchedule:   cfg.Reporting.Schedule,
+		ReportEnabled:    cfg.Reporting.Enabled,
+		ChatBackend:      cfg.Chat.DefaultProvider,
+		DataDir:          cfg.Host.DataDir,
+	}
+	// The running daemon may use a data directory that the on-disk config
+	// does not name (for example a default location). Prefer the live value
+	// so the page reports where state actually lives.
+	if s.dataDir != "" {
+		view.DataDir = s.dataDir
+	}
+	writeJSON(w, view)
+}
+
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 	if s.radar == nil {
 		writeJSON(w, discovery.DiscoveryState{Services: []discovery.ServiceInfo{}})
@@ -457,6 +547,97 @@ func (s *Server) handleTaskOS(w http.ResponseWriter, r *http.Request) {
 
 type chatRequest struct {
 	Message string `json:"message"`
+	// Model is an optional model identifier selected from the local provider
+	// catalogue. It only changes the request body sent to an already
+	// validated loopback provider; it never changes the destination.
+	Model string `json:"model,omitempty"`
+	// ConversationID lets the page keep one history entry per conversation
+	// instead of one per message. It is only a history key, never a path or
+	// a provider selector; chatConversationID validates it.
+	ConversationID string `json:"conversation_id,omitempty"`
+}
+
+// chatConversationID validates a client-supplied conversation identifier and
+// falls back to a fresh random one. Allowed characters keep it safe to use as
+// a JSONL key and as a DOM attribute value on the client.
+func chatConversationID(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && len(raw) <= 64 {
+		valid := true
+		for _, r := range raw {
+			// De Morgan applied to the "is alphanumeric, dash or underscore"
+			// predicate so staticcheck's QF1001 stays quiet without adding an
+			// extra helper indirection.
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return raw
+		}
+	}
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("session-%d", time.Now().UnixNano())
+	}
+	return fmt.Sprintf("%x", buf)
+}
+
+// recordChatSession stores a redacted session entry after a completed chat
+// exchange. History is best-effort: a failure is reported on stderr but never
+// turns a successful response into an error.
+func (s *Server) recordChatSession(conversationID, selectedModel string) {
+	if s.chat == nil {
+		return
+	}
+	summary := s.chat.PrimaryProvider()
+	model := selectedModel
+	if model == "" {
+		model = summary.Model
+	}
+	port := 0
+	if u, err := url.Parse(summary.BaseURL); err == nil {
+		if p, err := strconv.Atoi(u.Port()); err == nil {
+			port = p
+		}
+	}
+	if err := DefaultChatSessionMgr.AddSession(Session{
+		ConversationID: conversationID,
+		Model:          model,
+		Backend:        summary.Name,
+		URL:            summary.BaseURL,
+		Port:           port,
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "[webhost] warning: chat session history not saved: %v\n", err)
+	}
+}
+
+// handleChatModels returns the local model catalogue used by the chat model
+// picker. It is read-only: the underlying client only probes loopback
+// providers on the model's /models endpoint.
+func (s *Server) handleChatModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.chat == nil {
+		writeJSON(w, chat.ModelsResponse{Models: []chat.ModelInfo{}, Warnings: []string{"Chat client unavailable"}})
+		return
+	}
+	response, err := s.chat.GetModels()
+	if err != nil {
+		// A provider that is offline is not a server fault: the picker still
+		// needs a usable fallback list plus an explicit warning.
+		response.Warnings = append(response.Warnings, "Model catalogue unavailable: "+err.Error())
+	}
+	if response.Models == nil {
+		response.Models = []chat.ModelInfo{}
+	}
+	if response.Warnings == nil {
+		response.Warnings = []string{}
+	}
+	writeJSON(w, response)
 }
 
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
@@ -489,7 +670,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	messages := []chat.Message{{Role: "system", Content: system}, {Role: "user", Content: req.Message}}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	var final strings.Builder
-	for chunk := range s.chat.ChatStream(r.Context(), messages) {
+	for chunk := range s.chat.ChatStreamWithModel(r.Context(), messages, req.Model) {
 		if chunk.Content != "" {
 			_, _ = w.Write([]byte(chunk.Content))
 			final.WriteString(chunk.Content)
@@ -501,6 +682,9 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	proposal, err := chat.ParseProposal(chat.WrapUntrusted(final.String()))
 	if err == nil && chat.IsReadOnlyAllowed(proposal.Capability) && chat.RejectShellProposals(proposal) == nil {
 		_, _ = w.Write([]byte("\n\n[read-only tool allowed: " + proposal.Capability + "]"))
+	}
+	if final.Len() > 0 {
+		s.recordChatSession(chatConversationID(req.ConversationID), req.Model)
 	}
 }
 
@@ -991,7 +1175,30 @@ func (s *Server) handleIntegrationRefresh(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// writeJSONError writes a JSON error body with the given status code. All
+// handleObservatoryStart is a local-only, read-only informational endpoint. It
+// never starts or mutates any service; it only records a local audit entry.
+func (s *Server) handleObservatoryStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.sameOriginRequest(r) {
+		writeJSONError(w, "cross-site mutation rejected", http.StatusForbidden)
+		return
+	}
+	if !s.csrfValid(r) {
+		writeJSONError(w, "csrf token required", http.StatusForbidden)
+		return
+	}
+	// Audit logging (best-effort, no state mutation).
+	if s.dataDir != "" {
+		if audit, err := store.NewAuditLog(filepath.Join(s.dataDir, "observatory")); err == nil {
+			_ = audit.Append("observatory.start", "webhost", map[string]any{"local_only": true})
+		}
+	}
+	writeJSON(w, map[string]any{"status": "recorded", "local_only": true})
+}
+
 // API endpoints must return JSON, never plaintext http.Error bodies, so
 // browser and programmatic clients can parse failures uniformly.
 func writeJSONError(w http.ResponseWriter, message string, status int) {
@@ -1005,4 +1212,40 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+type chatHistoryDeleteRequest struct {
+	ConversationID string `json:"conversation_id"`
+}
+
+func (s *Server) handleChatHistory(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, map[string]any{"sessions": DefaultChatSessionMgr.Sessions()})
+	case http.MethodDelete, http.MethodPost:
+		if !s.sameOriginRequest(r) {
+			writeJSONError(w, "cross-site mutation rejected", http.StatusForbidden)
+			return
+		}
+		if !s.csrfValid(r) {
+			writeJSONError(w, "csrf token required", http.StatusForbidden)
+			return
+		}
+		var req chatHistoryDeleteRequest
+		if err := strictJSONDecode(r.Body, &req, 1<<20); err != nil {
+			writeJSONError(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if req.ConversationID == "" {
+			writeJSONError(w, "conversation_id required", http.StatusBadRequest)
+			return
+		}
+		if err := DefaultChatSessionMgr.RemoveSession(req.ConversationID); err != nil {
+			writeJSONError(w, "remove session failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"status": "deleted", "conversation_id": req.ConversationID})
+	default:
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }

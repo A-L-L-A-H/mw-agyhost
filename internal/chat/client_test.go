@@ -231,6 +231,35 @@ func TestParseProposalRejectsUnbalancedAndEmpty(t *testing.T) {
 	}
 }
 
+func TestChatStreamWithModelOverridesProviderDefault(t *testing.T) {
+	var seenModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		seenModel = body.Model
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"))
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	c := NewClient(ProviderConfig{Name: "test", BaseURL: srv.URL, Model: "default-m"})
+	var text string
+	for ch := range c.ChatStreamWithModel(context.Background(), []Message{{Role: "user", Content: "hi"}}, "chosen-m") {
+		text += ch.Content
+	}
+	if seenModel != "chosen-m" {
+		t.Fatalf("expected chosen-m, got %q", seenModel)
+	}
+	if text != "ok" {
+		t.Fatalf("expected ok, got %q", text)
+	}
+}
+
 func FuzzChatProposalParse(f *testing.F) {
 	f.Add(`Here is my proposal {"capability":"host.status","args":{"x":1},"reason":"check"}`)
 	f.Add(`{"capability":"shell.exec","args":{"command":"echo hi"}}`)
@@ -244,4 +273,74 @@ func FuzzChatProposalParse(f *testing.F) {
 			t.Fatal("successful parse returned an empty proposal")
 		}
 	})
+}
+
+func TestGetModelsWarnsOnUnadvertisedSelectedModel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"group/never-stuck"}]}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(ProviderConfig{Name: "magpie", BaseURL: srv.URL, Model: "retired-model"})
+	resp, err := c.GetModels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(resp.Warnings, "|")
+	if !strings.Contains(joined, "retired-model") || !strings.Contains(joined, "not advertised") {
+		t.Fatalf("expected unadvertised-model warning, got %v", resp.Warnings)
+	}
+	if resp.Selected != "retired-model" {
+		t.Fatalf("selected model must be reported as configured: %q", resp.Selected)
+	}
+}
+
+func TestGetModelsAdvertisedSelectionHasNoWarning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"auto/gemini-flash-latest"}]}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(ProviderConfig{Name: "magpie", BaseURL: srv.URL, Model: "auto/gemini-flash-latest"})
+	resp, err := c.GetModels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Warnings) != 0 {
+		t.Fatalf("expected no warnings, got %v", resp.Warnings)
+	}
+}
+
+func TestGetModelsSkipsUnreachableAndNonLoopbackProviders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"models":[{"id":"llama3.2"}]}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(
+		ProviderConfig{Name: "remote", BaseURL: "https://api.example.com/v1", Model: "x"},
+		ProviderConfig{Name: "dead", BaseURL: "http://127.0.0.1:1/v1", Model: "x"},
+		ProviderConfig{Name: "fallback", BaseURL: srv.URL, Model: "llama3.2"},
+	)
+	resp, err := c.GetModels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Provider != "fallback" {
+		t.Fatalf("expected fallback provider, got %q", resp.Provider)
+	}
+	if len(resp.Models) != 1 || resp.Models[0].ID != "llama3.2" {
+		t.Fatalf("unexpected models %v", resp.Models)
+	}
+}
+
+func TestGetModelsRejectsNonLoopbackOnlyProvider(t *testing.T) {
+	c := NewClient(ProviderConfig{Name: "remote", BaseURL: "https://api.example.com/v1", Model: "m"})
+	if _, err := c.GetModels(); err == nil {
+		t.Fatal("expected a non-loopback provider to be rejected")
+	}
 }

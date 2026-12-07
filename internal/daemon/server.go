@@ -8,11 +8,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/A-L-L-A-H/mw-agyhost/internal/approvals"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/config"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/discovery"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/notify"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/policy"
 	dailyreport "github.com/A-L-L-A-H/mw-agyhost/internal/report"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/scheduler"
@@ -50,6 +52,8 @@ type Server struct {
 	stopErr  error
 	auditMu  sync.Mutex
 	reportMu sync.Mutex
+
+	notifier notify.Notifier
 }
 
 type Envelope = struct {
@@ -101,7 +105,29 @@ func NewServer(cfg config.Config, dataDir string) *Server {
 		s.auditAction("kill-switch.persist", "daemon", map[string]any{"success": false})
 	}
 	s.approvals.KillSwitch(s.KillSwitch())
+
+	// Toast notifications are opt-in. The persistent config schema has no
+	// notification field yet, so the toggle is read from the AGY_HOST_TOASTS
+	// environment variable and defaults to DISABLED (fail-closed: no toast is
+	// ever raised unless a user explicitly enables it).
+	s.notifier = notify.NewNotifier(notify.Config{
+		Enabled: toastEnabledFromEnv(),
+		AppID:   notify.DefaultAppID,
+	})
+
 	return s
+}
+
+// toastEnabledFromEnv reports whether toast notifications were explicitly
+// enabled through the AGY_HOST_TOASTS environment variable. Anything other
+// than an explicit affirmative value keeps toasts disabled.
+func toastEnabledFromEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("AGY_HOST_TOASTS"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 // InitError reports a constructor failure (data directory, discovery state,
@@ -343,6 +369,7 @@ func (s *Server) GenerateReport(ctxs ...context.Context) (string, string, error)
 		"md":      md,
 		"html":    html,
 	})
+	s.sendToast(ctx, "AGY Host — report ready", "Your daily report has been generated.")
 	return md, html, nil
 }
 
@@ -379,6 +406,12 @@ func (s *Server) RequestApproval(action string) (*approvals.Request, error) {
 		"tier":   int(req.Tier),
 		"status": req.Status,
 	})
+	// RequestApproval exposes no context parameter (it is a public seam also
+	// reached through the IPC/dashboard paths), and the approval alert must
+	// still fire when the requesting operation has already been cancelled. The
+	// notify backend performs a single Win32 shell call with no network I/O, so
+	// an explicit background context is intentional here.
+	s.sendToast(context.Background(), "AGY Host — approval pending", "An action needs your approval: "+action)
 	return req, nil
 }
 
@@ -434,10 +467,13 @@ func (s *Server) Serve(listener net.Listener) error {
 }
 
 // sendToast sends a local toast notification (best-effort, non-blocking).
+//
+// A toast failure never fails the daemon and never affects the audit chain:
+// the notifier error is swallowed after the audit entry has been written.
 func (s *Server) sendToast(ctx context.Context, title, message string) error {
-	// This is a placeholder for Windows toast notifications.
-	// In production, this would use Windows 10+ toast notification APIs.
-	// For now, we just log it via audit.
+	if s.notifier != nil {
+		_ = s.notifier.Send(ctx, title, message)
+	}
 	s.auditAction("toast.send", "daemon", map[string]any{
 		"title":   title,
 		"message": message,

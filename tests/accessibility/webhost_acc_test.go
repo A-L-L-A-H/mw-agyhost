@@ -3,6 +3,8 @@ package accessibility_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -230,5 +232,153 @@ func TestTaskOSStatusHasWarnings(t *testing.T) {
 	status := taskos.Status{Warnings: []string{"test warning"}}
 	if len(status.Warnings) == 0 {
 		t.Fatal("taskos.Status must have Warnings field")
+	}
+}
+
+// brandingRoot returns the repository root by locating go.mod from this test file.
+func brandingRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("cannot determine working directory: %v", err)
+	}
+	for i := 0; i < 8; i++ {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	t.Fatal("could not locate repository root (go.mod not found)")
+	return ""
+}
+
+// localFile returns true when path exists as a regular file.
+func localFileExists(t *testing.T, rel string) string {
+	t.Helper()
+	abs := filepath.Join(brandingRoot(t), rel)
+	info, err := os.Stat(abs)
+	if err != nil || info.IsDir() {
+		t.Fatalf("local branding asset missing: %s", abs)
+	}
+	return abs
+}
+
+// svgNamespace is the SVG XML namespace identifier. It is a schema name, not a
+// resource fetch, so it is the one URL allowed inside a local-only SVG.
+const svgNamespace = "http://www.w3.org/2000/svg"
+
+// externalURL reports whether s references a web URL that would cause the
+// renderer or a reader to fetch an external resource. The SVG XML namespace
+// declaration is excluded because it is an identifier, not a fetch.
+func externalURL(s string) bool {
+	stripped := strings.ReplaceAll(s, svgNamespace, "")
+	return strings.Contains(stripped, "http://") || strings.Contains(stripped, "https://")
+}
+
+// svgAccessible reports whether an SVG source carries a <title> and <desc> so it
+// is exposed to assistive technologies.
+func svgAccessible(src string) bool {
+	return strings.Contains(src, `<title`) && strings.Contains(src, `<desc`)
+}
+
+// TestLocalBrandingAssetsExist proves the owner-controlled branding files are
+// present on disk and only use plain text/shapes with no external resource URLs.
+func TestLocalBrandingAssetsExist(t *testing.T) {
+	assets := []string{
+		"assets/branding/logo.svg",
+		"assets/branding/banner.svg",
+	}
+	for _, rel := range assets {
+		abs := localFileExists(t, rel)
+		b, err := os.ReadFile(abs)
+		if err != nil {
+			t.Fatalf("cannot read %s: %v", abs, err)
+		}
+		src := string(b)
+		// Every SVG is local-only: no http:// or https:// fetches allowed.
+		if externalURL(src) {
+			t.Fatalf("%s contains an external URL: %s", rel, src)
+		}
+		// Accessible alt/title metadata is required.
+		if !svgAccessible(src) {
+			t.Fatalf("%s is missing <title> or <desc>", rel)
+		}
+	}
+}
+
+// TestDocumentationReferencesLocalBranding proves README and the user guide
+// reference local branding assets and no external logo/image URLs.
+func TestDocumentationReferencesLocalBranding(t *testing.T) {
+	docs := []string{"README.md", "docs/USER-GUIDE.md"}
+	for _, rel := range docs {
+		abs := localFileExists(t, rel)
+		b, err := os.ReadFile(abs)
+		if err != nil {
+			t.Fatalf("cannot read %s: %v", abs, err)
+		}
+		src := string(b)
+		if !strings.Contains(src, "assets/branding/banner.svg") {
+			t.Fatalf("%s does not reference assets/branding/banner.svg", rel)
+		}
+		// External logo/image URLs are prohibited: only local branding assets.
+		if externalImageURL(src) {
+			t.Fatalf("%s references an external image URL", rel)
+		}
+	}
+}
+
+// externalImageURL reports whether s references an image hosted off-repo.
+// Only branding logos are in scope, so badge/documentation links are ignored.
+func externalImageURL(s string) bool {
+	for _, marker := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"} {
+		idx := 0
+		for {
+			at := strings.Index(s[idx:], marker)
+			if at < 0 {
+				break
+			}
+			at += idx
+			// Look backwards for a URL scheme on the same line.
+			start := strings.LastIndex(s[:at], "http")
+			if start >= 0 {
+				between := s[start:at]
+				if !strings.Contains(between, "\n") && strings.Contains(between, "://") {
+					return true
+				}
+			}
+			idx = at + len(marker)
+		}
+	}
+	return false
+}
+
+// TestWebHostHeadersContainBrandingLogo proves every rendered page header embeds
+// the local brand logo with non-empty alt text and no external logo URLs.
+func TestWebHostHeadersContainBrandingLogo(t *testing.T) {
+	_, get := startServer(t)
+
+	pages := []string{"/", "/chat", "/integrations", "/approvals", "/report", "/settings", "/mesh", "/doctor"}
+	for _, path := range pages {
+		w := get(path)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d", path, w.Code)
+		}
+		body := w.Body.String()
+
+		if !strings.Contains(body, `class="brand-logo"`) {
+			t.Fatalf("%s header missing brand logo image", path)
+		}
+		// alt attribute must be present and non-empty.
+		if !strings.Contains(body, `alt="AGY Host Assistant logo"`) {
+			t.Fatalf("%s brand logo missing accessible alt text", path)
+		}
+		// No external logo/image URLs in the rendered page.
+		if externalImageURL(body) {
+			t.Fatalf("%s references an external image URL", path)
+		}
 	}
 }

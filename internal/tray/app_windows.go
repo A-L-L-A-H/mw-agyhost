@@ -47,6 +47,7 @@ var (
 	procSetForegroundWindow    = modUser32.NewProc("SetForegroundWindow")
 	procPostQuitMessage        = modUser32.NewProc("PostQuitMessage")
 	procFillRect               = modUser32.NewProc("FillRect")
+	procRectangle              = modGdi32.NewProc("Rectangle")
 
 	procShellNotifyIconW = modShell32.NewProc("Shell_NotifyIconW")
 	procShellExecuteW    = modShell32.NewProc("ShellExecuteW")
@@ -61,6 +62,9 @@ var (
 	procCreateDIBSection   = modGdi32.NewProc("CreateDIBSection")
 	procCreateIconIndirect = modGdi32.NewProc("CreateIconIndirect")
 	procDestroyIcon        = modGdi32.NewProc("DestroyIcon")
+	procTextOutW           = modGdi32.NewProc("TextOutW")
+	procSetTextColor       = modGdi32.NewProc("SetTextColor")
+	procSetBkMode          = modGdi32.NewProc("SetBkMode")
 )
 
 // trayClassName is the registered Win32 window class for the hidden tray window.
@@ -114,6 +118,7 @@ const (
 	// GDI.
 	DIB_RGB_COLORS = 0
 	BI_RGB         = 0
+	TRANSPARENT    = 1
 )
 
 type wndClassExW struct {
@@ -217,7 +222,15 @@ type App struct {
 	trayAdded  bool
 	cleanedUp  bool
 	taskbarMsg uint32
-	icons      map[Status]windows.Handle
+	icons      map[iconCacheKey]windows.Handle
+}
+
+// iconCacheKey includes the pending count because the approval badge overlays
+// the count directly on the icon. Keying by status alone would serve a stale
+// numeral after the count changed.
+type iconCacheKey struct {
+	Status Status
+	Count  int
 }
 
 // New creates the tray application shell bound to the local WebHost address.
@@ -228,7 +241,7 @@ func New(webAddr string, radar *discovery.Radar) *App {
 		menu:    NewMenu(),
 		badge:   Healthy(),
 		trayUID: 1,
-		icons:   make(map[Status]windows.Handle),
+		icons:   make(map[iconCacheKey]windows.Handle),
 	}
 }
 
@@ -337,7 +350,7 @@ func (a *App) initTray() error {
 
 func (a *App) addTrayIcon() error {
 	badge := a.Badge()
-	icon, err := a.iconFor(badge.Status)
+	icon, err := a.iconFor(badge.Status, badge.PendingCount())
 	if err != nil {
 		return fmt.Errorf("status icon: %w", err)
 	}
@@ -374,7 +387,7 @@ func (a *App) updateTrayIcon() {
 	}
 
 	badge := a.Badge()
-	icon, err := a.iconFor(badge.Status)
+	icon, err := a.iconFor(badge.Status, badge.PendingCount())
 	if err != nil {
 		return
 	}
@@ -392,29 +405,30 @@ func (a *App) updateTrayIcon() {
 	procShellNotifyIconW.Call(NIM_MODIFY, uintptr(unsafe.Pointer(&nid)))
 }
 
-// iconFor returns a cached notification icon for the given status. Icons are
-// generated with GDI so the tray is not limited to the stock application icon.
-func (a *App) iconFor(status Status) (windows.Handle, error) {
+// iconFor returns a cached notification icon for the given status and count.
+// Icons are generated with GDI so the tray is not limited to the stock icon.
+func (a *App) iconFor(status Status, count int) (windows.Handle, error) {
 	a.iconM.Lock()
 	defer a.iconM.Unlock()
 
-	if h, ok := a.icons[status]; ok && h != 0 {
+	key := iconCacheKey{Status: status, Count: count}
+	if h, ok := a.icons[key]; ok && h != 0 {
 		return h, nil
 	}
 	color, ok := statusColors[status]
 	if !ok {
 		color = statusColors[StatusHealthy]
 	}
-	h, err := createStatusIcon(color)
+	h, err := createStatusIcon(status, count, color)
 	if err != nil {
 		// Fall back to the stock application icon rather than losing the tray.
 		if fallback := windows.Handle(loadIcon(0, IDI_APPLICATION)); fallback != 0 {
-			a.icons[status] = fallback
+			a.icons[key] = fallback
 			return fallback, nil
 		}
 		return 0, err
 	}
-	a.icons[status] = h
+	a.icons[key] = h
 	return h, nil
 }
 
@@ -586,7 +600,7 @@ func (a *App) removeTrayIcon() {
 			procDestroyIcon.Call(uintptr(h))
 		}
 	}
-	a.icons = make(map[Status]windows.Handle)
+	a.icons = make(map[iconCacheKey]windows.Handle)
 	a.iconM.Unlock()
 
 	if a.trayAdded && a.hwnd != 0 {
@@ -643,9 +657,9 @@ func badgeTooltip(b Badge) string {
 	return "AGY Host"
 }
 
-// createStatusIcon renders a circular, colour-coded 32x32 notification icon
-// using GDI and converts it into an HICON.
-func createStatusIcon(color uint32) (windows.Handle, error) {
+// createStatusIcon renders a shape-coded 32x32 notification icon using GDI
+// and converts it into an HICON. Colour remains a secondary cue only.
+func createStatusIcon(status Status, count int, color uint32) (windows.Handle, error) {
 	const size = 32
 
 	dcName, err := windows.UTF16PtrFromString("DISPLAY")
@@ -693,13 +707,19 @@ func createStatusIcon(color uint32) (windows.Handle, error) {
 	}
 	defer procDeleteObject.Call(brush)
 
-	// Colour bitmap: filled circle on a transparent-looking background.
+	mask := statusIconMaskFor(status)
+
+	// Colour bitmap: painted using the platform-neutral silhouette.
 	oldBrush, _, _ := procSelectObject.Call(colorDC, brush)
-	procEllipse.Call(colorDC, 2, 2, size-2, size-2)
+	drawStatusShape(colorDC, mask, brush)
 	procSelectObject.Call(colorDC, oldBrush)
 
+	if status == StatusApprovalPending && count > 0 {
+		drawIconCount(colorDC, count)
+	}
+
 	// Mask bitmap: white (transparent) everywhere, black (opaque) inside the
-	// circle.
+	// shape silhouette.
 	whiteBrush, _, _ := procCreateSolidBrush.Call(uintptr(0x00FFFFFF))
 	if whiteBrush == 0 {
 		return 0, errors.New("CreateSolidBrush(mask) failed")
@@ -715,7 +735,7 @@ func createStatusIcon(color uint32) (windows.Handle, error) {
 	full := rect{Left: 0, Top: 0, Right: size, Bottom: size}
 	procFillRect.Call(maskDC, uintptr(unsafe.Pointer(&full)), whiteBrush)
 	procSelectObject.Call(maskDC, blackBrush)
-	procEllipse.Call(maskDC, 2, 2, size-2, size-2)
+	drawStatusMask(maskDC, mask)
 	procSelectObject.Call(maskDC, oldBrush)
 
 	info := iconInfo{FiBitmap: windows.Handle(colorBmp), FiMask: windows.Handle(maskBmp)}
@@ -724,6 +744,81 @@ func createStatusIcon(color uint32) (windows.Handle, error) {
 		return 0, errors.New("CreateIconIndirect failed")
 	}
 	return windows.Handle(icon), nil
+}
+
+// drawStatusShape paints the colour bitmap from the neutral mask. GDI
+// rectangles are used in runs to guarantee that every cut-out (ring hole,
+// stop bar, centre dot) is reflected in the HICON.
+func drawStatusShape(dc uintptr, mask statusIconMask, brush uintptr) {
+	oldBrush, _, _ := procSelectObject.Call(dc, brush)
+	defer procSelectObject.Call(dc, oldBrush)
+	for y := 0; y < statusIconSize; y++ {
+		runStart := -1
+		for x := 0; x <= statusIconSize; x++ {
+			opaque := x < statusIconSize && mask[y][x]
+			if opaque && runStart < 0 {
+				runStart = x
+			}
+			if !opaque && runStart >= 0 {
+				procRectangle.Call(dc, uintptr(runStart), uintptr(y), uintptr(x+1), uintptr(y+1))
+				runStart = -1
+			}
+		}
+	}
+}
+
+// drawStatusMask paints the 1-bit AND mask. White is transparent, black is
+// opaque; holes in the silhouette must therefore be painted white.
+func drawStatusMask(dc uintptr, mask statusIconMask) {
+	white, _, _ := procCreateSolidBrush.Call(uintptr(0x00FFFFFF))
+	if white == 0 {
+		return
+	}
+	defer procDeleteObject.Call(white)
+	black, _, _ := procCreateSolidBrush.Call(0)
+	if black == 0 {
+		return
+	}
+	defer procDeleteObject.Call(black)
+
+	oldWhite, _, _ := procSelectObject.Call(dc, white)
+	defer procSelectObject.Call(dc, oldWhite)
+	for y := 0; y < statusIconSize; y++ {
+		runStart := -1
+		runOpaque := false
+		for x := 0; x <= statusIconSize; x++ {
+			opaque := x < statusIconSize && mask[y][x]
+			if x == statusIconSize || (x < statusIconSize && mask[y][x] != runOpaque) {
+				if runStart >= 0 {
+					b := white
+					if runOpaque {
+						b = black
+					}
+					procSelectObject.Call(dc, b)
+					procRectangle.Call(dc, uintptr(runStart), uintptr(y), uintptr(x), uintptr(y+1))
+				}
+				runStart = x
+				runOpaque = opaque
+			} else if runStart < 0 {
+				runStart = x
+				runOpaque = opaque
+			}
+		}
+	}
+}
+
+func drawIconCount(dc uintptr, count int) {
+	text := fmt.Sprintf("%d", count)
+	if len(text) > 2 {
+		text = "9+"
+	}
+	u, err := windows.UTF16FromString(text)
+	if err != nil {
+		return
+	}
+	procSetBkMode.Call(dc, uintptr(TRANSPARENT))
+	procSetTextColor.Call(dc, uintptr(0x00FFFFFF))
+	procTextOutW.Call(dc, 10, 9, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1))
 }
 
 // createDIBSection allocates a top-down DIB section of the requested size and

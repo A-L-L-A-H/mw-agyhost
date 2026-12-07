@@ -331,10 +331,21 @@ func (a *App) Run(ctx context.Context) error {
 		a.radar.ScanOnce()
 	}
 
+	// Lock the goroutine to the OS thread for the lifetime of Run so all
+	// Win32 calls (window creation, message pump, tray icon) run on the same
+	// thread. Unlock is deferred so it runs even when initTray fails.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	// shutdown is registered before initTray so partial Win32 state (hidden
+	// window, registered class, tray icon, cached HICONs) is released on both
+	// the success and failure paths. removeTrayIcon is idempotent and safe
+	// when hwnd/classAtom are still zero.
+	defer a.shutdown()
+
 	if err := a.initTray(); err != nil {
 		return fmt.Errorf("tray: native notification area init failed (UI %s/chat): %w", a.webAddr, err)
 	}
-	defer a.shutdown()
 
 	a.messagePump(ctx)
 	return nil

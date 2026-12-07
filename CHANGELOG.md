@@ -1,4 +1,4 @@
-﻿# Changelog
+# Changelog
 
 > **What this release contains:** v1.3.0 adds local chat history and UI polish, opt-in Windows balloon notifications, expanded installer preparation, instance guarding, a Doctor page, and stronger release provenance. No installer `.exe` is published in v1.3.0 because Windows signing secrets are absent; install from the verified archives.
 
@@ -6,6 +6,20 @@
 
 - None for configuration; schema v2 is unchanged.
 - v1.3.0 wrote chat history to `%LOCALAPPDATA%\AGY Host\state\chat-history.jsonl`; later builds use `%LOCALAPPDATA%\agy-host\state\chat-history.jsonl` and migrate the old file without deleting it.
+
+## [1.3.1](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.3.0...v1.3.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **chat:** derive history path from config.BaseDir, migrate legacy spaced dir ([3618539](https://github.com/A-L-L-A-H/mw-agyhost/commit/3618539aa0a509874c0c78601234f206fae281d9))
+* **ci:** allow brand commit type in commitlint ([64faaa1](https://github.com/A-L-L-A-H/mw-agyhost/commit/64faaa1665d377c4bc6cda24f7b65b3e184173de))
+* **ci:** allow manual CI dispatch ([712e828](https://github.com/A-L-L-A-H/mw-agyhost/commit/712e8282e4349ce282bec67614657536c1ef9cb5))
+* **discovery:** validate isLoopbackPort against actual host resolution ([755e52f](https://github.com/A-L-L-A-H/mw-agyhost/commit/755e52f88bfac93b454f134538b68c83c6667c52))
+* **install:** drop kill-switch pre-check blocking fresh-profile launch ([1b3935b](https://github.com/A-L-L-A-H/mw-agyhost/commit/1b3935bde84f8db4ae23b15f6d6d78e621909cc4))
+* **release:** regenerate social preview from brand SVG ([ae16b83](https://github.com/A-L-L-A-H/mw-agyhost/commit/ae16b838033d0a4bc094cf2dbcb36a5e27c6fe2c))
+* **tray:** bind GetModuleHandleW to kernel32, resolve all procs before init ([727fdde](https://github.com/A-L-L-A-H/mw-agyhost/commit/727fddee38cedf96326b0f73a5c830511ec6d96a))
+* **webhost:** normalize discovery services so the integrations page renders ([8b782d0](https://github.com/A-L-L-A-H/mw-agyhost/commit/8b782d08289664cb918468b56be5aaf29b733bba))
 
 ## [1.3.0](https://github.com/A-L-L-A-H/mw-agyhost/compare/v1.2.2...v1.3.0) (2026-12-07)
 

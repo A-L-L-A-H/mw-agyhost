@@ -23,10 +23,13 @@ import (
 
 	"github.com/A-L-L-A-H/mw-agyhost/internal/approvals"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/chat"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/config"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/discovery"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/integrations"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/policy"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/report"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/security"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/store"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/taskos"
 )
 
@@ -173,6 +176,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/doctor", s.handlePage)
 	mux.HandleFunc("/assets/", s.handleAsset)
 	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/csrf", s.handleCSRF)
 	mux.HandleFunc("/api/discovery", s.handleDiscovery)
 	mux.HandleFunc("/api/taskos", s.handleTaskOS)
@@ -187,6 +191,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/integrations", s.handleIntegrations)
 	mux.HandleFunc("/api/integrations/capabilities", s.handleIntegrationCapabilities)
 	mux.HandleFunc("/api/integrations/refresh", s.handleIntegrationRefresh)
+	mux.HandleFunc("/api/integrations/observatory/start", s.handleObservatoryStart)
 	mux.HandleFunc("/.well-known/agy-capabilities", s.handleCapabilities)
 
 	s.http = &http.Server{Handler: s.authMiddleware(mux), ReadHeaderTimeout: 5 * time.Second}
@@ -450,6 +455,78 @@ func (s *Server) killSwitchActive() bool {
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"ok": true, "address": s.addr, "posture": "local-first-read-only", "kill_switch": s.killSwitchActive()})
+}
+
+// configView is the read-only, non-secret projection of the host configuration
+// that the Settings page renders. Every field is a display value read from the
+// local configuration: API keys, tokens, passwords, and provider URLs are
+// deliberately absent, and no field is derived from anything but config.Config.
+type configView struct {
+	// SafetyTier is the normalized safety tier name (for example
+	// "Tier0-silent-read-only"). It is a label, not an action tier.
+	SafetyTier string `json:"safety_tier"`
+	// Egress is the egress posture ("deny" under the fail-closed policy).
+	Egress string `json:"egress"`
+	// MutationsAllowed reports whether the policy permits host mutations.
+	MutationsAllowed bool `json:"mutations_allowed"`
+	// KillSwitch reports the daemon-owned kill-switch state.
+	KillSwitch bool `json:"kill_switch"`
+	// Telemetry reports whether telemetry is enabled (always false by policy).
+	Telemetry bool `json:"telemetry"`
+	// LoopbackOnly reports whether chat traffic is restricted to loopback.
+	LoopbackOnly bool `json:"loopback_only"`
+	// ReportSchedule is the configured local daily-report time (for example
+	// "08:00"), and ReportEnabled reports whether reporting is switched on.
+	ReportSchedule string `json:"report_schedule"`
+	ReportEnabled  bool   `json:"report_enabled"`
+	// ChatBackend is the configured default chat provider name.
+	ChatBackend string `json:"chat_backend"`
+	// DataDir is the configured host data directory path.
+	DataDir string `json:"data_dir"`
+}
+
+// handleConfig serves a read-only summary of the local host configuration.
+//
+// It is deliberately narrow: GET only, no mutation path, and no secret
+// material. The response contains only display fields that exist in
+// config.Config — API keys, tokens, passwords and provider URLs (which may
+// embed credentials) are never included. When the configuration cannot be
+// read, the endpoint reports the safe defaults rather than failing open.
+func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// config.Load falls back to the fail-closed defaults when no config file
+	// exists yet, so the endpoint always has truthful values to report. It
+	// performs the same schema normalization the daemon performs at startup,
+	// so the reported posture is exactly the posture the daemon runs under
+	// (never a stale or unsafe value straight from the file).
+	cfg, err := config.Load()
+	if err != nil {
+		cfg = config.Default()
+	}
+
+	view := configView{
+		SafetyTier:       policy.Tier(cfg.Safety.SafetyTier).String(),
+		Egress:           cfg.Safety.Egress,
+		MutationsAllowed: cfg.Safety.AllowMutations,
+		KillSwitch:       s.killSwitchActive(),
+		Telemetry:        cfg.Safety.Telemetry,
+		LoopbackOnly:     cfg.Chat.LoopbackOnly,
+		ReportSchedule:   cfg.Reporting.Schedule,
+		ReportEnabled:    cfg.Reporting.Enabled,
+		ChatBackend:      cfg.Chat.DefaultProvider,
+		DataDir:          cfg.Host.DataDir,
+	}
+	// The running daemon may use a data directory that the on-disk config
+	// does not name (for example a default location). Prefer the live value
+	// so the page reports where state actually lives.
+	if s.dataDir != "" {
+		view.DataDir = s.dataDir
+	}
+	writeJSON(w, view)
 }
 
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
@@ -1095,7 +1172,30 @@ func (s *Server) handleIntegrationRefresh(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// writeJSONError writes a JSON error body with the given status code. All
+// handleObservatoryStart is a local-only, read-only informational endpoint. It
+// never starts or mutates any service; it only records a local audit entry.
+func (s *Server) handleObservatoryStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.sameOriginRequest(r) {
+		writeJSONError(w, "cross-site mutation rejected", http.StatusForbidden)
+		return
+	}
+	if !s.csrfValid(r) {
+		writeJSONError(w, "csrf token required", http.StatusForbidden)
+		return
+	}
+	// Audit logging (best-effort, no state mutation).
+	if s.dataDir != "" {
+		if audit, err := store.NewAuditLog(filepath.Join(s.dataDir, "observatory")); err == nil {
+			_ = audit.Append("observatory.start", "webhost", map[string]any{"local_only": true})
+		}
+	}
+	writeJSON(w, map[string]any{"status": "recorded", "local_only": true})
+}
+
 // API endpoints must return JSON, never plaintext http.Error bodies, so
 // browser and programmatic clients can parse failures uniformly.
 func writeJSONError(w http.ResponseWriter, message string, status int) {

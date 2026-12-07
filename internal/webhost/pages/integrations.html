@@ -21,6 +21,22 @@
 <h2 id="integrations-taskos-heading">TaskOS</h2>
 <dl class="settings-facts" id="taskos-facts" aria-label="TaskOS status"></dl>
 </section>
+<section aria-labelledby="integrations-observatory-heading">
+<h2 id="integrations-observatory-heading">Observatory</h2>
+<p class="muted">Start Observatory is a local-only informational action. It does not launch or mutate any service; it only records a local audit entry.</p>
+<div class="report-toolbar">
+<button type="button" id="observatory-start" aria-label="Start Observatory">Start Observatory</button>
+</div>
+<p id="observatory-feedback" class="muted" role="status" aria-live="polite"></p>
+<dialog id="observatory-modal" aria-labelledby="observatory-modal-title">
+<h3 id="observatory-modal-title">Consent required</h3>
+<p>Starting Observatory only records a local audit entry. No service is started or changed. Continue?</p>
+<div class="report-toolbar">
+<button type="button" id="observatory-confirm">Confirm</button>
+<button type="button" id="observatory-cancel">Cancel</button>
+</div>
+</dialog>
+</section>
 <section aria-labelledby="integrations-warnings-heading">
 <h2 id="integrations-warnings-heading">Warnings</h2>
 <ul id="integrations-warnings" aria-label="Integration warnings"></ul>

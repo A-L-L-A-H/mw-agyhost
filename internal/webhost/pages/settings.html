@@ -32,11 +32,14 @@
 <h3 id="posture-heading">Posture</h3>
 <p>Default posture is <strong>local-first, read-only, egress deny</strong>. Remote endpoints are refused; all listeners bind to 127.0.0.1 only.</p>
 <dl class="settings-facts">
-<dt>Safety tier</dt><dd id="settings-safety-tier">Tier 2 — explicit confirmation for kill-switch changes</dd>
-<dt>Egress</dt><dd id="settings-egress">Deny (loopback-only listeners)</dd>
-<dt>Data directory</dt><dd id="settings-data-dir">Loaded from the local host configuration</dd>
-<dt>Report schedule</dt><dd id="settings-report-schedule">Scheduled by the local scheduler service</dd>
+<dt>Safety tier</dt><dd id="settings-safety-tier">Loading the local configuration…</dd>
+<dt>Egress</dt><dd id="settings-egress">Loading the local configuration…</dd>
+<dt>Data directory</dt><dd id="settings-data-dir">Loading the local configuration…</dd>
+<dt>Report schedule</dt><dd id="settings-report-schedule">Loading the local configuration…</dd>
+<dt>Chat backend</dt><dd id="settings-chat-backend">Loading the local configuration…</dd>
+<dt>Theme preference</dt><dd id="settings-theme">Loading the local configuration…</dd>
 </dl>
+<p id="settings-config-status" class="muted" role="status" aria-live="polite">Loading host configuration…</p>
 </section>
 
 <hr class="section-divider" aria-hidden="true">
@@ -45,9 +48,9 @@
 <section aria-labelledby="chat-backend-heading">
 <h3 id="chat-backend-heading">Chat Backend</h3>
 <p>Select the LLM backend for chat. This panel is informational in this build: the backend is read at startup from the local configuration, so change it on the host that runs the daemon and restart.</p>
-<fieldset disabled>
+<fieldset id="chat-backend-fieldset" disabled>
 <legend>Backend</legend>
-<label><input type="radio" name="chat-backend" value="magpie" checked> Magpie (local router)</label>
+<label><input type="radio" name="chat-backend" value="magpie"> Magpie (local router)</label>
 <label><input type="radio" name="chat-backend" value="ollama"> Ollama</label>
 <label><input type="radio" name="chat-backend" value="lmstudio"> LM Studio</label>
 <label><input type="radio" name="chat-backend" value="none"> None (disabled)</label>

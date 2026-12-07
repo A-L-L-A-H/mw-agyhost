@@ -56,7 +56,7 @@ Not shipped: a live named-pipe privilege boundary, a functioning local mesh, cen
 |---|---|
 | Named-pipe IPC is scaffold only | Tray and daemon share one process; there is no privilege split |
 | Mesh page is reserved | No mesh dialer or listener is shipped |
-| Settings backend, quiet hours, autostart, and update channel are informational/disabled | Use `config.json`; autostart is installer opt-in only |
+| Settings backend, quiet hours, autostart, and update channel are informational/disabled | Use `config.json`; the current installer has no autostart task |
 | Doctor page is read-only | Full audit-chain verification requires `agy-hostctl doctor` |
 | No installer `.exe` is published in v1.3.0 | Install from the verified archive |
 | Chat history stores metadata only | Message text is not persisted and there is no cancel-all control |

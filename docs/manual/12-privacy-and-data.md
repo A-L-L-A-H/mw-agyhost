@@ -65,7 +65,7 @@ Each line of `state\chat-history.jsonl` is one conversation record:
 
 The file is capped at 50 sessions; the oldest are dropped first. You can delete individual sessions from **Settings → Chat History**.
 
-> **v1.3.0 path note:** the released v1.3.0 binary writes chat history to `%LOCALAPPDATA%\AGY Host\state\chat-history.jsonl` (folder name with a space) instead of `%LOCALAPPDATA%\agy-host\state\chat-history.jsonl`. This is a known path inconsistency, fixed after v1.3.0 was tagged. See [Chat](03-chat.md#chat-history).
+> **v1.3.0 path note:** the released v1.3.0 binary writes chat history to `%LOCALAPPDATA%\AGY Host\state\chat-history.jsonl` (folder name with a space) instead of `%LOCALAPPDATA%\agy-host\state\chat-history.jsonl`. Later builds read the hyphenated path and copy any legacy file from the spaced folder forward on startup; the legacy file is left on disk, never overwritten and never deleted. See [Chat](03-chat.md#chat-history).
 
 ### What the audit log records
 
@@ -83,7 +83,7 @@ Entries are JSON objects with a timestamp, an action name, a subject, a details 
 
 - **No registry keys** beyond the optional per-user `PATH` entry, and only if you explicitly opt into the installer's PATH task.
 - **No Windows service** — the app is a normal user process.
-- **No `HKCU\...\Run` key** — the app never writes one. Autostart is an installer-time opt-in only.
+- **No `HKCU\...\Run` key** — the app never writes one, and the current installer has no autostart task. Autostart is not available in this build.
 - **No scheduled task.**
 - **No files in `%ProgramData%`, `%ProgramFiles%`, or your Documents folder.**
 - **No cloud-sync directories** — the policy engine explicitly blocks OneDrive, Dropbox, Google Drive, iCloud, Box, pCloud, MEGA, Nextcloud, ownCloud, Synology Drive, Proton Drive, Amazon Drive, Creative Cloud, and Yandex Disk roots.

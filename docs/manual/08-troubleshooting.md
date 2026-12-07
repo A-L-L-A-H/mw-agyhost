@@ -50,7 +50,7 @@ Get-Content "$env:LOCALAPPDATA\agy-host\logs\agy-host.log" -Tail 50
 | `provider base URL must include an explicit port` | A URL was written without a port | Add the port: `http://127.0.0.1:3425/v1` |
 | Model picker warns about filesystem access | The model advertises filesystem capability (for example `group/fs`) | It is opt-in — choose another model, or accept it deliberately |
 | Model picker warns the default is not advertised | The configured default is not in the provider's catalogue | Pick a model from the list, or set the matching default in `config.json` |
-| Chat history is empty after a restart | On v1.3.0 the history file is written to `%LOCALAPPDATA%\AGY Host\` (with a space), not `%LOCALAPPDATA%\agy-host\` | See [Chat](03-chat.md#chat-history) for the v1.3.0 note |
+| Chat history is empty after a restart | On v1.3.0 the history file is written to `%LOCALAPPDATA%\AGY Host\` (with a space), not `%LOCALAPPDATA%\agy-host\` | Later builds read the hyphenated path and migrate the legacy file forward; see [Chat](03-chat.md#chat-history) for the v1.3.0 note |
 
 ## Integrations
 
@@ -117,6 +117,8 @@ Get-Content "$env:LOCALAPPDATA\agy-host\logs\agy-host.log" -Tail 50
 | Symptom | Cause | Fix |
 |---|---|---|
 | `daemon state unavailable: ...` on startup | The data directory could not be prepared | Run `agy-hostctl doctor` once — it creates the directory and its subfolders — then start the tray again |
+| The app exits with `Failed to find GetModuleHandleW procedure in user32.dll` | You are running the v1.3.0 binary, which bound that Win32 procedure to the wrong DLL and panicked at startup | Use a later build or the current source; the tray now resolves every Win32 procedure from its owning DLL and degrades to an error instead of a panic |
+| The app exits with `daemon state unavailable: no persisted kill-switch state` | You are running the v1.3.0 binary, whose startup pre-check blocked a brand-new profile before the daemon could bootstrap the default state | Use a later build or the current source; the daemon now creates the default fail-closed kill-switch state itself |
 | The archive hash does not match `checksums.txt` | Corrupted or tampered download | Delete the archive and download it again. Do not run it |
 | `cosign verify-blob` fails | Wrong bundle, or the identity regexp does not match the release workflow | Check that you downloaded `checksums.txt.sigstore.json` from the same release as `checksums.txt` |
 | The tray app flashes and exits | Another instance is already running, or a startup error was printed to the console | Run `agy-host.exe` from a terminal to read the error message |

@@ -68,8 +68,8 @@ Grab the archive for your architecture from [GitHub Releases](https://github.com
 
 | Asset | Contents |
 |---|---|
-| `mw-agyhost_<version>_windows_amd64.zip` | All four binaries, amd64 |
-| `mw-agyhost_<version>_windows_arm64.zip` | All four binaries, arm64 |
+| `mw-agyhost_<version>_windows_amd64.zip` | Three binaries (`agy-host`, `agy-hostd`, `agy-hostctl`), a quick-start guide, and the banner, amd64 |
+| `mw-agyhost_<version>_windows_arm64.zip` | Same archive contents, arm64 |
 | `checksums.txt` | SHA-256 for every asset |
 | `checksums.txt.sigstore.json` | Keyless cosign signature over the checksum file |
 | `*.cdx.json`, `*.spdx.json` | CycloneDX and SPDX SBOMs per archive |
@@ -128,7 +128,7 @@ Produce release-shaped binaries with `-trimpath -ldflags "-s -w -H=windowsgui"` 
 | Binary | Purpose | State |
 |---|---|---|
 | `agy-host.exe` | Tray icon, context menu, embedded loopback WebHost | Shipped |
-| `agy-hostd.exe` | Per-user daemon: radar, scheduler, reports, audit | Shipped |
+| `agy-hostd.exe` | Daemon entrypoint: runs the radar, scheduler, report generator, and audit log when started on its own | Shipped |
 | `agy-hostctl.exe` | `doctor` (config + audit-chain check) and `mcp` capability listing | Shipped |
 
 ---
@@ -325,7 +325,7 @@ Implemented: per-status icon silhouettes and approval-count badges on the tray, 
 | 2 | Chat history stores metadata only; no cancel-all control | Send a new message or use **Stop**; keep your own notes for conversation text. |
 | 3 | Named-pipe IPC is scaffold only; peer-SID check is a stub | Tray and daemon share one process, so there is no privilege split yet. |
 | 4 | No installer `.exe` is published in v1.3.0 | Windows signing secrets are absent; install from the verified archive. |
-| 5 | Settings backend, quiet-hours, autostart, and update-channel controls are informational/disabled | Edit `config\config.json`; autostart is installer opt-in only — the app never writes a Run key. |
+| 5 | Settings backend, quiet-hours, autostart, and update-channel controls are informational/disabled | Edit `config\config.json`; the app never writes a Run key, and the current installer has no autostart task. |
 | 6 | The Mesh page is reserved | Loopback-only registry records exist, but no dialer or listener is shipped. |
 | 7 | Doctor page is read-only; full chain verification needs the CLI | Run `agy-hostctl doctor` in a terminal. |
 | 8 | v1.3.0 writes chat history to the legacy spaced folder | Later builds migrate it to `%LOCALAPPDATA%\agy-host\state\` and leave the old file intact. |

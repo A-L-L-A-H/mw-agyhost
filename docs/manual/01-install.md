@@ -67,8 +67,12 @@ The archive contains three binaries:
 | File | What it does |
 |---|---|
 | `agy-host.exe` | The tray application. This is the one you run. |
-| `agy-hostd.exe` | The daemon entrypoint, shipped for the future split-process architecture |
+| `agy-hostd.exe` | The daemon entrypoint: it runs the radar, scheduler, report generator, and audit log when started on its own. The tray host wires the same subsystems in-process today. |
 | `agy-hostctl.exe` | The command-line tool (`doctor`, `mcp`) |
+
+It also contains `QUICKSTART.txt` (the same steps in plain language), `CHANGELOG.md`, `LICENSE`, and the banner asset.
+
+> **Note:** `%LOCALAPPDATA%\agy-host` is both the recommended program folder **and** the app's data directory. They are the same path in this layout, so keep a copy of `config\`, `audit\`, `reports\`, and `quarantine\` before you replace the folder with a newer release.
 
 ## Step 5 — Run it
 
@@ -88,6 +92,7 @@ The repository ships an Inno Setup script at `deploy/inno/agyhost.iss` that prod
 - It creates a Start Menu entry and an **optional** desktop shortcut (unchecked by default).
 - It registers **no Windows service** and writes **no Run key**.
 - It offers an optional **"Add agy-hostctl to my PATH (current user)"** task (unchecked by default). Uninstall removes that PATH segment.
+- It has **no autostart task** in this build, so it never starts the app at sign-in.
 - It launches `agy-host.exe` after install.
 - It shows `checksums.txt` on the "finish" page.
 

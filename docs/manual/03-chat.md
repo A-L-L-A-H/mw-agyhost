@@ -78,7 +78,7 @@ The file holds **metadata only**:
 
 The file is capped at **50 sessions**; the oldest are dropped first. You can delete individual sessions from the **Settings → Chat History** list, and start a fresh conversation with **New conversation** in Chat.
 
-> **Note for v1.3.0 users:** the released v1.3.0 binary writes chat history to `%LOCALAPPDATA%\AGY Host\state\chat-history.jsonl` (with a space in the folder name) instead of `%LOCALAPPDATA%\agy-host\`. This is a known path inconsistency that was fixed after v1.3.0 was tagged. If you are on v1.3.0 and want your history in the same folder as the rest of the app's data, move the `state\chat-history.jsonl` file into `%LOCALAPPDATA%\agy-host\state\`.
+> **Note for v1.3.0 users:** the released v1.3.0 binary writes chat history to `%LOCALAPPDATA%\AGY Host\state\chat-history.jsonl` (with a space in the folder name) instead of `%LOCALAPPDATA%\agy-host\`. Later builds fix this: they read the history from the hyphenated path and, on startup, copy any legacy file from the spaced folder forward — the legacy file is left on disk, never overwritten and never deleted. If you want to tidy up manually, delete `%LOCALAPPDATA%\AGY Host\` once you have confirmed the sessions appear in **Settings → Chat History**.
 
 ## What the assistant is allowed to do
 

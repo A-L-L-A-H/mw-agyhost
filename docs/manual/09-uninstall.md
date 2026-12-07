@@ -82,7 +82,7 @@ This removes:
 
 **This is irreversible.** The audit chain has no remote copy — once the file is gone, the evidence is gone.
 
-On v1.3.0 there is a second folder to remove, because of the chat-history path inconsistency:
+On v1.3.0 there is a second folder to remove, because of the chat-history path inconsistency. Later builds copy the legacy history forward into the hyphenated data directory on startup and leave the old folder untouched, so you can delete it once you have confirmed your sessions still appear in **Settings → Chat History**:
 
 ```powershell
 Remove-Item "$env:LOCALAPPDATA\AGY Host" -Recurse -Force
@@ -107,7 +107,7 @@ $clean = ($path -split ';' | Where-Object { $_ -notmatch 'agy-host' }) -join ';'
 [Environment]::SetEnvironmentVariable('Path', $clean, 'User')
 ```
 
-There is **no Windows service** to remove. There is **no Run key** — the app never writes one, and the installer only creates one if you opted in (in which case the uninstaller removes it).
+There is **no Windows service** to remove. There is **no Run key** — the app never writes one, and the installer has no autostart task.
 
 There is also nothing in `%ProgramData%`, nothing in the registry beyond the optional per-user `PATH`, and no scheduled task.
 

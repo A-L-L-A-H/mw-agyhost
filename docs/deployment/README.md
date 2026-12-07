@@ -13,7 +13,9 @@ No installer `.exe` is published in v1.3.0 because Windows signing secrets are a
 3. Extract the archive to a folder you control, such as `%LOCALAPPDATA%\Programs\AGY Host`.
 4. Run `agy-host.exe`. The tray icon appears and the app prints its loopback UI URL on startup.
 
-There is no global install hook: no service, no scheduled task, and no `HKCU\...\Run` key. The installer, when available, can offer autostart as an opt-in task; the app itself never writes a Run key.
+The archive also contains `QUICKSTART.txt` with the same steps in plain language, plus `CHANGELOG.md`, `LICENSE`, and the banner asset.
+
+There is no global install hook: no service, no scheduled task, and no `HKCU\...\Run` key. The current installer offers a desktop-shortcut task and an optional per-user `PATH` task; it has no autostart task, and the app never writes a Run key.
 
 ## Installer path (when published)
 

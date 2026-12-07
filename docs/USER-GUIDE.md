@@ -97,7 +97,7 @@ The subdirectories `config`, `state`, `reports`, `audit`, `quarantine`, and `log
 
 **There is no SQLite database.** The local SQLite store was removed; approval and job history lives in the hash-linked audit log, and chat session metadata lives in the JSONL history file.
 
-> **v1.3.0 path note:** the released v1.3.0 binary writes chat history to `%LOCALAPPDATA%\AGY Host\state\chat-history.jsonl` (folder name with a space) instead of `%LOCALAPPDATA%\agy-host\state\chat-history.jsonl`.
+> **v1.3.0 path note:** the released v1.3.0 binary writes chat history to `%LOCALAPPDATA%\AGY Host\state\chat-history.jsonl` (folder name with a space) instead of `%LOCALAPPDATA%\agy-host\state\chat-history.jsonl`. Later builds derive the path from `config.BaseDir()` and copy any legacy file from the spaced folder forward on startup; the legacy file is left on disk, never overwritten and never deleted.
 
 ## 4. Configuration reference
 
@@ -537,7 +537,7 @@ The tooltip carries the same state as text: `AGY Host - Healthy`, `AGY Host - N 
 | 2 | Chat history stores metadata only | No message text is persisted, and there is no cancel-all control | Send a new message or use **Stop**; keep your own notes for conversation text |
 | 3 | Named-pipe IPC is scaffold only | The peer-SID check is a stub, so there is no privilege split | Tray and daemon share one process |
 | 4 | **No installer `.exe` is published in v1.3.0** | The signing gate skips the publish when Windows signing secrets are absent, so an unsigned installer is never uploaded | Install from the verified archive |
-| 5 | Settings backend, quiet hours, autostart, and update-channel controls are informational or disabled | The backend and schedule live in `config.json` and apply on restart; quiet hours are not enforced yet; autostart is installer opt-in only | Edit `config\config.json`; the app never writes a Run key |
+| 5 | Settings backend, quiet hours, autostart, and update-channel controls are informational or disabled | The backend and schedule live in `config.json` and apply on restart; quiet hours are not enforced yet; the current installer has no autostart task | Edit `config\config.json`; the app never writes a Run key |
 | 6 | The Doctor page is read-only | Full chain verification needs the CLI | Run `agy-hostctl doctor` in a terminal |
 | 7 | The Mesh page is reserved | The registry stores loopback-only records, but there is no dialer or listener | None — the feature is not shipped |
 | 8 | The installer and the release pipeline build for both architectures, but only the archives are published | Per-architecture Inno Setup installers are validated in CI and publish only when signing is configured | Use the archive |

@@ -35,7 +35,7 @@ Below that, **Chat History** lists your saved sessions with metadata (model, bac
 |---|---|
 | **Theme** | Works. Choose `system`, `light`, or `dark` and click **Save Theme**. Changes apply immediately and are remembered on this device. |
 | **Quiet Hours** | **Not enforced yet.** The fields are disabled and the save button is greyed out. The daemon will read quiet hours from the config once notification scheduling ships. |
-| **Autostart** | **Installer-only.** The fields are disabled. The installer offers the choice at install time; the app never writes a Run key silently. |
+| **Autostart** | **Not available.** The fields are disabled and the current installer has no autostart task — only a desktop-shortcut task and an optional per-user `PATH` task. The app never writes a Run key. |
 
 ### Updates
 

@@ -241,6 +241,9 @@ func (c *Client) GetModels() (ModelsResponse, error) {
 		result.Models = models
 		result.Selected = p.Model
 		result.Warnings = append(result.Warnings, ModelWarnings(models)...)
+		if p.Model != "" && !modelAdvertised(models, p.Model) {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("configured model %q is not advertised by provider %s", p.Model, p.Name))
+		}
 		return result, nil
 	}
 	if lastErr == nil {
@@ -308,6 +311,18 @@ func ModelWarnings(models []ModelInfo) []string {
 		}
 	}
 	return warnings
+}
+
+// modelAdvertised reports whether the selected model appears in the catalogue.
+// A mismatch is a warning, never an error: the provider may still route the
+// model, but the user deserves to know the picker and the default disagree.
+func modelAdvertised(models []ModelInfo, selected string) bool {
+	for _, m := range models {
+		if m.ID == selected {
+			return true
+		}
+	}
+	return false
 }
 
 func ctxBackground() context.Context {

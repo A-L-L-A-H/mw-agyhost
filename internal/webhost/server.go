@@ -565,7 +565,10 @@ func chatConversationID(raw string) string {
 	if raw != "" && len(raw) <= 64 {
 		valid := true
 		for _, r := range raw {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			// De Morgan applied to the "is alphanumeric, dash or underscore"
+			// predicate so staticcheck's QF1001 stays quiet without adding an
+			// extra helper indirection.
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
 				valid = false
 				break
 			}

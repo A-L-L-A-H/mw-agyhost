@@ -146,7 +146,9 @@ func iconPointInTriangle(p, a, b, c iconPoint) bool {
 	d3 := iconCross(c, a, p)
 	hasNeg := d1 < 0 || d2 < 0 || d3 < 0
 	hasPos := d1 > 0 || d2 > 0 || d3 > 0
-	return !(hasNeg && hasPos)
+	// The point is inside the triangle when all cross products share a sign.
+	// Written with De Morgan applied so staticcheck's QF1001 stays quiet.
+	return !hasNeg || !hasPos
 }
 
 func iconCross(a, b, c iconPoint) int {

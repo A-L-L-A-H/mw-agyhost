@@ -174,6 +174,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/taskos", s.handleTaskOS)
 	mux.HandleFunc("/api/chat", s.handleChat)
 	mux.HandleFunc("/api/chat/models", s.handleChatModels)
+	mux.HandleFunc("/api/chat/history", s.handleChatHistory)
 	mux.HandleFunc("/api/approvals", s.handleApprovals)
 	mux.HandleFunc("/api/approvals/decision", s.handleApprovalDecision)
 	mux.HandleFunc("/api/report", s.handleReport)
@@ -1044,4 +1045,40 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+type chatHistoryDeleteRequest struct {
+	ConversationID string `json:"conversation_id"`
+}
+
+func (s *Server) handleChatHistory(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, map[string]any{"sessions": DefaultChatSessionMgr.Sessions()})
+	case http.MethodDelete, http.MethodPost:
+		if !s.sameOriginRequest(r) {
+			writeJSONError(w, "cross-site mutation rejected", http.StatusForbidden)
+			return
+		}
+		if !s.csrfValid(r) {
+			writeJSONError(w, "csrf token required", http.StatusForbidden)
+			return
+		}
+		var req chatHistoryDeleteRequest
+		if err := strictJSONDecode(r.Body, &req, 1<<20); err != nil {
+			writeJSONError(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if req.ConversationID == "" {
+			writeJSONError(w, "conversation_id required", http.StatusBadRequest)
+			return
+		}
+		if err := DefaultChatSessionMgr.RemoveSession(req.ConversationID); err != nil {
+			writeJSONError(w, "remove session failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"status": "deleted", "conversation_id": req.ConversationID})
+	default:
+		writeJSONError(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }

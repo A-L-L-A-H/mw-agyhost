@@ -926,6 +926,53 @@
     }
 
     refreshStatus();
+    initChatHistory();
+  }
+
+  function initChatHistory() {
+    const list = document.getElementById("chat-history-list");
+    const template = document.getElementById("history-item-template");
+    const feedback = document.getElementById("chat-history-feedback");
+    if (!list || !template) return;
+
+    async function loadHistory() {
+      try {
+        const data = await getJSON("/api/chat/history");
+        const sessions = data.sessions || [];
+        list.innerHTML = "";
+        if (sessions.length === 0) {
+          list.innerHTML = '<p class="muted">No saved chat sessions.</p>';
+          return;
+        }
+        sessions.forEach(function (s) {
+          const clone = template.content.cloneNode(true);
+          const item = clone.querySelector(".history-item");
+          item.setAttribute("data-conversation-id", s.conversation_id);
+          const meta = clone.querySelector(".history-meta");
+          meta.textContent = "Session: " + (s.conversation_id ? s.conversation_id.substring(0, 8) : "unknown") + "… | Model: " + (s.model || "default") + " | Backend: " + (s.backend || "magpie") + " | Created: " + (s.created_at || "recent");
+          
+          const delBtn = clone.querySelector(".history-delete");
+          delBtn.addEventListener("click", async function () {
+            try {
+              const res = await fetch("/api/chat/history", {
+                method: "DELETE",
+                credentials: "same-origin",
+                headers: csrfHeaders(),
+                body: JSON.stringify({ conversation_id: s.conversation_id }),
+              });
+              if (!res.ok) throw new Error("HTTP " + res.status);
+              loadHistory();
+            } catch (err) {
+              if (feedback) feedback.textContent = "Failed to delete session: " + err.message;
+            }
+          });
+          list.appendChild(clone);
+        });
+      } catch (err) {
+        if (feedback) feedback.textContent = "Could not load chat history: " + err.message;
+      }
+    }
+    loadHistory();
   }
 
   function initMesh() {

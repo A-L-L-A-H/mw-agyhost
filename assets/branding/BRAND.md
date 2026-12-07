@@ -125,7 +125,35 @@ README hero image.
 
 ---
 
-## 8. App Icon (icon.ico)
+## 8. Social Preview (social-preview.svg)
+
+Source vector for the GitHub social-preview card. The committed raster
+(`.github/social-preview.png`) is produced from this file.
+
+- **Canvas:** 1280 × 640 (`viewBox="0 0 1280 640"`) — GitHub's exact requirement.
+- **Budget:** ≤ 6 KB (currently ~3.9 KB).
+- **Background:** `#0b1020` with a 10 px `#9ecbff` left accent rail.
+- **Content:** guardian shield (left, 3.4× scale), product name (78 px / 700), value proposition (36 px), supporting line (28 px), three trust markers (28 px / 600), "for Windows" badge (28 px).
+- **Legibility floor:** **every** `<text>` is ≥ 28 px at 1280 px canvas. GitHub renders link previews as small as ~600 × 300, so 28 px ≈ 13 px on screen.
+- **Layout rule:** text column starts at `x=384`; the geometric motif is confined to the top-right corner (circles centred near `cx=1190, cy=115`) so it never sits under text. Do not widen the supporting line past `x=960`.
+- **Copy is fixed.** These four lines are the approved strings — do not rewrite them ad hoc:
+  - Product name: `AGY Host Assistant`
+  - Value proposition: `Local-first host stewardship for Windows`
+  - Supporting line: `Safe, auditable AI-driven PC care, fully local`
+  - Trust markers: `Loopback only` · `Typed approval gate` · `Open source`
+  - Badge: `for Windows`
+
+### Rasterising to PNG
+
+The PNG is owned by the release slice, not by `assets/branding/`. Rasterise
+this source at exactly 1280 × 640 (a headless Chromium `Page.captureScreenshot`
+at `deviceScaleFactor: 1`, or any SVG renderer that honours the intrinsic
+`width`/`height`). Do NOT resize a 2× render down — that softens the 28 px
+text. No ImageMagick / rsvg / Inkscape is required on the build box.
+
+---
+
+## 9. App Icon (icon.ico)
 
 Multi-size ICO for the **installer** and **desktop shortcut**.
 
@@ -163,7 +191,7 @@ The generator source is `main.go` in the same temp directory. It renders the shi
 
 ---
 
-## 9. Tray Icon Rules
+## 10. Tray Icon Rules
 
 - The tray icon is **drawn at runtime** by `internal/tray/` using Win32 GDI.
 - Five badge states exist (see `internal/tray/badge.go`): healthy (filled disc), approval-pending (ring + centre dot), degraded (triangle), kill-switch (square + bar), busy (hollow ring).
@@ -173,7 +201,7 @@ The generator source is `main.go` in the same temp directory. It renders the shi
 
 ---
 
-## 10. Asset Manifest
+## 11. Asset Manifest
 
 | Path | Purpose | Where used | One-line copy |
 |------|---------|------------|---------------|
@@ -182,16 +210,17 @@ The generator source is `main.go` in the same temp directory. It renders the shi
 | `assets/branding/favicon.svg` | Favicon-tuned mark | `<link rel="icon">` in webhost HTML | Same glyph, thicker outline |
 | `assets/branding/wordmark.svg` | Horizontal lockup | Docs headers, slide decks, README sub-hero | "AGY Host Assistant" |
 | `assets/branding/banner.svg` | README hero | Top of README.md (1200×300) | "Local-first PC stewardship for Windows" |
+| `assets/branding/social-preview.svg` | Social-preview **source vector** | Rasterised to `.github/social-preview.png` (1280×640) | "Local-first host stewardship for Windows" |
 | `assets/branding/icon.ico` | Installer + shortcut icon | Inno Setup wizard, desktop shortcut, taskbar | Shield glyph, 6 frames |
 | `assets/branding/BRAND.md` | This file | Reference for all contributors | — |
-| `.github/social-preview.png` | GitHub social card | Repo settings → Social preview (1280×640) | Owned by release-hardener, NOT this folder |
+| `.github/social-preview.png` | GitHub social card (raster) | Repo settings → Social preview (1280×640) | Owned by release-hardener, NOT this folder; rasterise `assets/branding/social-preview.svg` |
 
 ### Screenshots
 `assets/screenshots/` — reserved for **real captures** of the running webhost UI (`/chat`, `/integrations`, `/approvals`, `/report`, `/settings`, `/doctor`). Do NOT fabricate or mock screenshots. Capture only from a live loopback server after the app starts successfully. If no real captures exist yet, the folder should not exist.
 
 ---
 
-## 11. Do / Don't
+## 12. Do / Don't
 
 | ✅ Do | ❌ Don't |
 |-------|----------|
@@ -204,6 +233,7 @@ The generator source is `main.go` in the same temp directory. It renders the shi
 | Regenerate icon.ico from the Go generator | Hand-edit the .ico binary |
 | Draw the tray icon at runtime (GDI) | Ship a static tray bitmap |
 | Keep text ≥ 18 px at 1200 px canvas | Use tiny text that vanishes at 640 px |
+| Keep text ≥ 28 px in social-preview.svg at 1280 px canvas | Drop text below 28 px, or let it run into the motif column |
 | Credit the mark as "AGY Host Assistant" | Rename or re-brand without a proposal |
 
 ---

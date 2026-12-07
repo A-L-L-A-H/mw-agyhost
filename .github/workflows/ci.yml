@@ -23,6 +23,7 @@ on:
       - 'deploy/**'
       - 'Dockerfile'
       - 'docker-compose.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read

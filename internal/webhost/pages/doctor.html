@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Doctor · AGY Host</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body data-page="doctor" data-csrf-token="__AGY_CSRF_TOKEN__">
+<header><h1>Doctor</h1><nav aria-label="Primary"><a href="/chat">Chat</a> <a href="/integrations">Integrations</a> <a href="/approvals">Approvals</a> <a href="/report">Report</a> <a href="/settings">Settings</a> <a href="/mesh">Mesh</a> <a href="/doctor">Doctor</a></nav></header>
+<main id="doctor-page" aria-labelledby="doctor-heading">
+<h2 id="doctor-heading">Local health</h2>
+<p class="muted">Read-only snapshot. No mutation is performed by this page.</p>
+
+<section aria-labelledby="doctor-status-heading">
+<h3 id="doctor-status-heading">Host status</h3>
+<pre id="doctor-status" role="status" aria-live="polite">Loading…</pre>
+</section>
+
+<section aria-labelledby="doctor-discovery-heading">
+<h3 id="doctor-discovery-heading">Discovery</h3>
+<pre id="doctor-discovery" role="status" aria-live="polite">Loading…</pre>
+</section>
+
+<section aria-labelledby="doctor-taskos-heading">
+<h3 id="doctor-taskos-heading">TaskOS</h3>
+<pre id="doctor-taskos" role="status" aria-live="polite">Loading…</pre>
+</section>
+
+<section aria-labelledby="doctor-audit-heading">
+<h3 id="doctor-audit-heading">Audit chain</h3>
+<p id="doctor-audit" role="status" aria-live="polite">Verify with <code>agy-hostctl doctor</code> from an elevated terminal for full chain verification.</p>
+</section>
+</main>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>

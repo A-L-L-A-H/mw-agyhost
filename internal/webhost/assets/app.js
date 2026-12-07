@@ -983,6 +983,23 @@
     out.textContent = "Mesh registry is loopback-only and read-only in this build.";
   }
 
+  function initDoctor() {
+    const status = document.getElementById("doctor-status");
+    const discovery = document.getElementById("doctor-discovery");
+    const taskos = document.getElementById("doctor-taskos");
+    if (!status || !discovery || !taskos) return;
+
+    function show(el, value) {
+      el.textContent = JSON.stringify(value, null, 2);
+    }
+    function fail(el, err) {
+      el.textContent = "Unavailable: " + err.message;
+    }
+    getJSON("/api/status").then(function (v) { show(status, v); }).catch(function (e) { fail(status, e); });
+    getJSON("/api/discovery").then(function (v) { show(discovery, v); }).catch(function (e) { fail(discovery, e); });
+    getJSON("/api/taskos").then(function (v) { show(taskos, v); }).catch(function (e) { fail(taskos, e); });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     initChat();
     initIntegrations();
@@ -990,5 +1007,6 @@
     initApprovals();
     initSettings();
     initMesh();
+    initDoctor();
   });
 })();

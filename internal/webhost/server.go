@@ -41,6 +41,7 @@ var pageTemplates = map[string]string{
 	"/report":       "pages/report.html",
 	"/settings":     "pages/settings.html",
 	"/mesh":         "pages/mesh.html",
+	"/doctor":       "pages/doctor.html",
 }
 
 // publicPages is the set of routes that receive the session cookie instead of
@@ -55,6 +56,7 @@ var publicPages = map[string]bool{
 	"/report":       true,
 	"/settings":     true,
 	"/mesh":         true,
+	"/doctor":       true,
 }
 
 // publicAssetPrefix marks the embedded static asset tree as publicly
@@ -167,6 +169,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("/report", s.handlePage)
 	mux.HandleFunc("/settings", s.handlePage)
 	mux.HandleFunc("/mesh", s.handlePage)
+	mux.HandleFunc("/doctor", s.handlePage)
 	mux.HandleFunc("/assets/", s.handleAsset)
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/csrf", s.handleCSRF)

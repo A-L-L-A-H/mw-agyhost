@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Chat · AGY Host</title>
+<title>Chat Â· AGY Host</title>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body data-page="chat" data-csrf-token="__AGY_CSRF_TOKEN__">
-<header><h1>Chat</h1><nav aria-label="Primary"><a href="/chat">Chat</a> <a href="/integrations">Integrations</a> <a href="/approvals">Approvals</a> <a href="/report">Report</a> <a href="/settings">Settings</a> <a href="/mesh">Mesh</a></nav></header>
+<header><h1>Chat</h1><nav aria-label="Primary"><a href="/chat">Chat</a> <a href="/integrations">Integrations</a> <a href="/approvals">Approvals</a> <a href="/report">Report</a> <a href="/settings">Settings</a> <a href="/mesh">Mesh</a> <a href="/doctor">Doctor</a></nav></header>
 <main id="chat-page" aria-labelledby="chat-heading">
 <h2 id="chat-heading">Local assistant</h2>
 <p class="muted">The model runs on loopback only and is treated as an untrusted planner. It can never execute shell commands or mutate host state.</p>
@@ -16,7 +16,7 @@
 <select id="model-picker" name="model" aria-describedby="model-status">
 <option value="">Default local model</option>
 </select>
-<p id="model-status" class="muted" role="status" aria-live="polite">Loading local model catalogue…</p>
+<p id="model-status" class="muted" role="status" aria-live="polite">Loading local model catalogueâ€¦</p>
 <label for="chat-input">Message</label>
 <textarea id="chat-input" name="message" rows="4" required></textarea>
 <button id="chat-send" type="submit">Send</button>

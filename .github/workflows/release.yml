@@ -130,7 +130,7 @@ jobs:
       # instead of publishing.
       - name: Verify version provenance (VERSION == tag == manifest)
         env:
-          TAG: ${{ needs.release-please.outputs.tag_name }}
+          TAG: ${{ env.RELEASE_TAG }}
         run: |
           set -euo pipefail
           ver="${TAG#v}"
@@ -157,7 +157,7 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GORELEASER_CURRENT_TAG: ${{ needs.release-please.outputs.tag_name }}
+          GORELEASER_CURRENT_TAG: ${{ env.RELEASE_TAG }}
       # The release page is the only thing a non-technical Windows user sees.
       # release-please writes the changelog body; this step prepends plain-language
       # install / verify / launch / data / uninstall instructions to it. The marker
@@ -309,7 +309,7 @@ jobs:
       # binaries must report exactly the released version.
       - name: Verify version provenance (VERSION == tag == manifest)
         env:
-          TAG: ${{ needs.release-please.outputs.tag_name }}
+          TAG: ${{ env.RELEASE_TAG }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -499,7 +499,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.release-please.outputs.tag_name }}
+          TAG: ${{ env.RELEASE_TAG }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -634,7 +634,7 @@ jobs:
       # instead of publishing.
       - name: Verify version provenance (VERSION == tag == manifest)
         env:
-          TAG: ${{ needs.release-please.outputs.tag_name }}
+          TAG: ${{ env.RELEASE_TAG }}
         run: |
           set -euo pipefail
           ver="${TAG#v}"

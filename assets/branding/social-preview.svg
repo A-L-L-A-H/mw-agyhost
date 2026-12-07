@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AGY Host Assistant — GitHub social preview (og:image) source
+  ================================================================
+  Canvas: 1280 x 640 (exact GitHub social-preview requirement).
+  This is the SOURCE. The committed image is .github/social-preview.png,
+  rasterised from this file at 1280x640 — that PNG is owned by
+  release-hardener, not by assets/branding/.
+  Style: flat fills only. No gradients, no filters. Same palette as
+  banner.svg so the two never disagree.
+  Legibility: GitHub renders link previews as small as ~600x300, so the
+  minimum text size here is 28px (-> 13px at half scale).
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640"
+     role="img" aria-labelledby="agySpTitle agySpDesc">
+  <title id="agySpTitle">AGY Host Assistant — Local-first host stewardship for Windows</title>
+  <desc id="agySpDesc">Social preview card: the AGY Host Assistant guardian shield beside the product name, a one-line value proposition, and a 'for Windows' badge on a navy background.</desc>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="1280" height="640" fill="#0b1020"/>
+
+  <!-- Left accent rail -->
+  <rect x="0" y="0" width="10" height="640" fill="#9ecbff"/>
+
+  <!-- Subtle geometric motif: faint shield echoes, bottom-right -->
+  <g opacity="0.07" fill="none" stroke="#9ecbff" stroke-width="2">
+    <path d="M1040 400 L1120 432 L1120 500 C1120 544 1084 576 1040 600 C996 576 960 544 960 500 L960 432 Z"/>
+    <circle cx="1112" cy="368" r="66"/>
+    <circle cx="1186" cy="470" r="40"/>
+  </g>
+
+  <!-- Guardian shield mark (large) -->
+  <g transform="translate(96, 176) scale(3.2)">
+    <defs>
+      <clipPath id="agySpClip">
+        <path d="M32 5 L53 13.5 L53 30.5 C53 41 44.5 49.5 32 55 C19.5 49.5 11 41 11 30.5 L11 13.5 Z"/>
+      </clipPath>
+    </defs>
+    <path d="M32 5 L53 13.5 L53 30.5 C53 41 44.5 49.5 32 55 C19.5 49.5 11 41 11 30.5 L11 13.5 Z"
+          fill="#141b30" stroke="#9ecbff" stroke-width="3" stroke-linejoin="round"/>
+    <g clip-path="url(#agySpClip)">
+      <rect x="8" y="5" width="48" height="11" fill="#9ecbff"/>
+    </g>
+    <circle cx="32" cy="33" r="9" fill="none" stroke="#9ecbff" stroke-width="2.5"/>
+    <circle cx="32" cy="33" r="5.5" fill="#7ee2a8"/>
+  </g>
+
+  <!-- Product name -->
+  <text x="384" y="300" fill="#e8eefc" font-family="Segoe UI, system-ui, sans-serif"
+        font-size="78" font-weight="700" letter-spacing="-1.5">AGY Host Assistant</text>
+
+  <!-- Value proposition -->
+  <text x="384" y="368" fill="#9ecbff" font-family="Segoe UI, system-ui, sans-serif"
+        font-size="36" font-weight="400">Local-first host stewardship for Windows</text>
+
+  <!-- Supporting line -->
+  <text x="384" y="428" fill="#a4b2d4" font-family="Segoe UI, system-ui, sans-serif"
+        font-size="28" font-weight="400">Safe, auditable AI-driven PC care — everything stays on your machine</text>
+
+  <!-- Trust markers: three short facts, separated by dividers -->
+  <g font-family="Segoe UI, system-ui, sans-serif" font-size="24" font-weight="600">
+    <text x="384" y="512" fill="#7ee2a8">Loopback only</text>
+    <text x="556" y="512" fill="#2a3555">|</text>
+    <text x="580" y="512" fill="#ffd479">Typed approval gate</text>
+    <text x="838" y="512" fill="#2a3555">|</text>
+    <text x="862" y="512" fill="#9ecbff">Open source</text>
+  </g>
+
+  <!-- "for Windows" badge -->
+  <g transform="translate(384, 546)">
+    <rect x="0" y="0" width="168" height="40" rx="7" fill="#0078d4"/>
+    <text x="84" y="27" text-anchor="middle" fill="#ffffff"
+          font-family="Segoe UI, system-ui, sans-serif" font-size="19" font-weight="600">for Windows</text>
+  </g>
+</svg>

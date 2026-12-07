@@ -20,7 +20,7 @@ func TestAppActionWiring(t *testing.T) {
 		ActionApprovals:    func() { opened = append(opened, base+"/approvals") },
 		ActionReport:       func() { opened = append(opened, base+"/report") },
 		ActionSettings:     func() { opened = append(opened, base+"/settings") },
-		ActionDoctor:       func() { opened = append(opened, base+"/settings") },
+		ActionDoctor:       func() { opened = append(opened, base+"/doctor") },
 		ActionQuit:         func() { quit = true },
 	}
 	for _, action := range a.Menu().Actions() {
@@ -31,7 +31,7 @@ func TestAppActionWiring(t *testing.T) {
 
 	wantOpened := []string{
 		base + "/chat", base + "/integrations", base + "/approvals",
-		base + "/report", base + "/settings", base + "/settings",
+		base + "/report", base + "/settings", base + "/doctor",
 	}
 	for _, action := range a.Menu().Actions() {
 		fn := a.Menu().Action(action)

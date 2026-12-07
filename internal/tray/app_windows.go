@@ -21,51 +21,101 @@ import (
 )
 
 var (
-	modUser32  = windows.NewLazySystemDLL("user32.dll")
-	modShell32 = windows.NewLazySystemDLL("shell32.dll")
-	modGdi32   = windows.NewLazySystemDLL("gdi32.dll")
+	modUser32   = windows.NewLazySystemDLL("user32.dll")
+	modKernel32 = windows.NewLazySystemDLL("kernel32.dll")
+	modShell32  = windows.NewLazySystemDLL("shell32.dll")
+	modGdi32    = windows.NewLazySystemDLL("gdi32.dll")
 
-	procRegisterClassExW       = modUser32.NewProc("RegisterClassExW")
-	procCreateWindowExW        = modUser32.NewProc("CreateWindowExW")
-	procDefWindowProcW         = modUser32.NewProc("DefWindowProcW")
-	procGetMessageW            = modUser32.NewProc("GetMessageW")
-	procDispatchMessageW       = modUser32.NewProc("DispatchMessageW")
-	procPostMessageW           = modUser32.NewProc("PostMessageW")
-	procDestroyWindow          = modUser32.NewProc("DestroyWindow")
-	procUnregisterClassW       = modUser32.NewProc("UnregisterClassW")
-	procLoadIconW              = modUser32.NewProc("LoadIconW")
-	procLoadCursorW            = modUser32.NewProc("LoadCursorW")
-	procGetModuleHandleW       = modUser32.NewProc("GetModuleHandleW")
-	procSetWindowLongPtrW      = modUser32.NewProc("SetWindowLongPtrW")
-	procRegisterWindowMessageW = modUser32.NewProc("RegisterWindowMessageW")
-	procSetProcessDPIAware     = modUser32.NewProc("SetProcessDPIAware")
-	procTrackPopupMenu         = modUser32.NewProc("TrackPopupMenu")
-	procCreatePopupMenu        = modUser32.NewProc("CreatePopupMenu")
-	procAppendMenuW            = modUser32.NewProc("AppendMenuW")
-	procDestroyMenu            = modUser32.NewProc("DestroyMenu")
-	procGetCursorPos           = modUser32.NewProc("GetCursorPos")
-	procSetForegroundWindow    = modUser32.NewProc("SetForegroundWindow")
-	procPostQuitMessage        = modUser32.NewProc("PostQuitMessage")
-	procFillRect               = modUser32.NewProc("FillRect")
-	procRectangle              = modGdi32.NewProc("Rectangle")
+	procRegisterClassExW       = newProc(modUser32, "RegisterClassExW")
+	procCreateWindowExW        = newProc(modUser32, "CreateWindowExW")
+	procDefWindowProcW         = newProc(modUser32, "DefWindowProcW")
+	procGetMessageW            = newProc(modUser32, "GetMessageW")
+	procDispatchMessageW       = newProc(modUser32, "DispatchMessageW")
+	procPostMessageW           = newProc(modUser32, "PostMessageW")
+	procDestroyWindow          = newProc(modUser32, "DestroyWindow")
+	procUnregisterClassW       = newProc(modUser32, "UnregisterClassW")
+	procLoadIconW              = newProc(modUser32, "LoadIconW")
+	procLoadCursorW            = newProc(modUser32, "LoadCursorW")
+	procGetModuleHandleW       = newProc(modKernel32, "GetModuleHandleW")
+	procSetWindowLongPtrW      = newProc(modUser32, "SetWindowLongPtrW")
+	procRegisterWindowMessageW = newProc(modUser32, "RegisterWindowMessageW")
+	procSetProcessDPIAware     = newProc(modUser32, "SetProcessDPIAware")
+	procTrackPopupMenu         = newProc(modUser32, "TrackPopupMenu")
+	procCreatePopupMenu        = newProc(modUser32, "CreatePopupMenu")
+	procAppendMenuW            = newProc(modUser32, "AppendMenuW")
+	procDestroyMenu            = newProc(modUser32, "DestroyMenu")
+	procGetCursorPos           = newProc(modUser32, "GetCursorPos")
+	procSetForegroundWindow    = newProc(modUser32, "SetForegroundWindow")
+	procPostQuitMessage        = newProc(modUser32, "PostQuitMessage")
+	procFillRect               = newProc(modUser32, "FillRect")
+	procRectangle              = newProc(modGdi32, "Rectangle")
 
-	procShellNotifyIconW = modShell32.NewProc("Shell_NotifyIconW")
-	procShellExecuteW    = modShell32.NewProc("ShellExecuteW")
+	procShellNotifyIconW = newProc(modShell32, "Shell_NotifyIconW")
+	procShellExecuteW    = newProc(modShell32, "ShellExecuteW")
 
-	procCreateDCW          = modGdi32.NewProc("CreateDCW")
-	procCreateCompatibleDC = modGdi32.NewProc("CreateCompatibleDC")
-	procDeleteDC           = modGdi32.NewProc("DeleteDC")
-	procSelectObject       = modGdi32.NewProc("SelectObject")
-	procDeleteObject       = modGdi32.NewProc("DeleteObject")
-	procCreateSolidBrush   = modGdi32.NewProc("CreateSolidBrush")
-	procEllipse            = modGdi32.NewProc("Ellipse")
-	procCreateDIBSection   = modGdi32.NewProc("CreateDIBSection")
-	procCreateIconIndirect = modGdi32.NewProc("CreateIconIndirect")
-	procDestroyIcon        = modGdi32.NewProc("DestroyIcon")
-	procTextOutW           = modGdi32.NewProc("TextOutW")
-	procSetTextColor       = modGdi32.NewProc("SetTextColor")
-	procSetBkMode          = modGdi32.NewProc("SetBkMode")
+	procCreateDCW          = newProc(modGdi32, "CreateDCW")
+	procCreateCompatibleDC = newProc(modGdi32, "CreateCompatibleDC")
+	procDeleteDC           = newProc(modGdi32, "DeleteDC")
+	procSelectObject       = newProc(modGdi32, "SelectObject")
+	procDeleteObject       = newProc(modGdi32, "DeleteObject")
+	procCreateSolidBrush   = newProc(modGdi32, "CreateSolidBrush")
+	procEllipse            = newProc(modGdi32, "Ellipse")
+	procCreateDIBSection   = newProc(modGdi32, "CreateDIBSection")
+	procCreateIconIndirect = newProc(modUser32, "CreateIconIndirect")
+	procDestroyIcon        = newProc(modUser32, "DestroyIcon")
+	procTextOutW           = newProc(modGdi32, "TextOutW")
+	procSetTextColor       = newProc(modGdi32, "SetTextColor")
+	procSetBkMode          = newProc(modGdi32, "SetBkMode")
 )
+
+// procRef records the owning DLL of a lazily resolved Win32 entry point.
+// The pairing is captured at declaration time so it can be verified without
+// duplicating the list in a second place.
+type procRef struct {
+	dll  string
+	name string
+	proc *windows.LazyProc
+}
+
+var (
+	procMu   sync.Mutex
+	procRefs []procRef
+)
+
+// newProc binds name to dll and records the (DLL, procedure) pairing for
+// verification. Binding through this helper keeps every entry point listed
+// in one registry, so a procedure accidentally attached to the wrong DLL is
+// caught by the regression test instead of panicking at runtime.
+func newProc(dll *windows.LazyDLL, name string) *windows.LazyProc {
+	p := dll.NewProc(name)
+	procMu.Lock()
+	procRefs = append(procRefs, procRef{dll: dll.Name, name: name, proc: p})
+	procMu.Unlock()
+	return p
+}
+
+// procBindings returns a snapshot of every recorded (DLL, procedure) pair.
+func procBindings() []procRef {
+	procMu.Lock()
+	defer procMu.Unlock()
+	out := make([]procRef, len(procRefs))
+	copy(out, procRefs)
+	return out
+}
+
+// resolveProcs verifies that every lazily bound Win32 entry point can be
+// resolved in the DLL it was declared against. LazyProc.Call panics when a
+// procedure cannot be found, so the full set is resolved up front: a
+// mis-assigned procedure then degrades to a clear error message instead of
+// taking the whole process down.
+func resolveProcs() error {
+	for _, b := range procBindings() {
+		if err := b.proc.Find(); err != nil {
+			return fmt.Errorf("resolve %s!%s: %w", b.dll, b.name, err)
+		}
+	}
+	return nil
+}
 
 // trayClassName is the registered Win32 window class for the hidden tray window.
 const trayClassName = "AGYHostTrayClass"
@@ -290,7 +340,25 @@ func (a *App) Run(ctx context.Context) error {
 	return nil
 }
 
-func (a *App) initTray() error {
+// initTray creates the hidden tray window and installs the notification
+// icon. Any Win32 failure - including a procedure that cannot be resolved in
+// the DLL it was declared against - is returned as an error. The panic
+// guard below is the last line of defence: windows.LazyProc.Call panics when
+// a procedure is missing, and a crashed host is unusable, so the panic is
+// converted into the same error channel used for ordinary init failures.
+func (a *App) initTray() (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("Win32 initialisation panic: %v", r)
+		}
+	}()
+
+	// Resolve every entry point before touching Win32 so a mis-assigned
+	// procedure reports a precise error instead of panicking mid-init.
+	if err := resolveProcs(); err != nil {
+		return fmt.Errorf("resolve Win32 procedures: %w", err)
+	}
+
 	runtime.LockOSThread()
 
 	procSetProcessDPIAware.Call()

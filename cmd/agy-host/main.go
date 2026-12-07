@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"github.com/A-L-L-A-H/mw-agyhost/internal/buildinfo"
@@ -41,10 +40,6 @@ func newProductionHost(cfg config.Config, dataDir string) (*productionHost, erro
 		return nil, errors.New("daemon state unavailable: data directory is not a directory")
 	}
 
-	if !daemonStatePresent(dataDir) {
-		return nil, errors.New("daemon state unavailable: no persisted kill-switch state")
-	}
-
 	d := daemon.NewServer(cfg, dataDir)
 	if d == nil {
 		return nil, errors.New("daemon state unavailable: daemon not initialized")
@@ -59,19 +54,6 @@ func newProductionHost(cfg config.Config, dataDir string) (*productionHost, erro
 
 	ui := webhost.New(chat.NewClient(), radar, taskos.NewClient(""), d.Approvals(), dataDir, d)
 	return &productionHost{daemon: d, web: ui, radar: radar}, nil
-}
-
-func daemonStatePresent(dataDir string) bool {
-	paths := []string{
-		filepath.Join(dataDir, "state", "kill-switch.json"),
-		filepath.Join(dataDir, "kill-switch.json"),
-	}
-	for _, path := range paths {
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			return true
-		}
-	}
-	return false
 }
 
 // run acquires the single-instance slot and returns the release function.

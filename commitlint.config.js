@@ -5,6 +5,11 @@ module.exports = {
     (commit) => /^Revert /i.test(commit),
   ],
   rules: {
+    // Branding work is a first-class commit type in this repository.
+    'type-enum': [2, 'always', [
+      'build', 'chore', 'ci', 'docs', 'feat', 'fix', 'perf', 'refactor',
+      'revert', 'style', 'test', 'brand',
+    ]],
     'body-max-line-length': [0],
     'footer-max-line-length': [0],
     // Squash-merged PR titles routinely land near 110 characters once the

@@ -73,7 +73,7 @@ jobs:
           gitleaks detect --source=. --no-git --exit-code 0
 
   race:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -96,7 +96,7 @@ jobs:
           fi
 
   security:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     timeout-minutes: 20
     permissions:
       contents: read
@@ -168,7 +168,7 @@ jobs:
           if-no-files-found: ignore
 
   docker-validate:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -185,7 +185,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -204,7 +204,7 @@ jobs:
         run: go build -p=1 ./...
 
   commitlint:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -265,7 +265,7 @@ jobs:
 
   adversarial:
     needs: [go]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     timeout-minutes: 15
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     steps:
@@ -284,7 +284,7 @@ jobs:
 
   accessibility:
     needs: [go]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     timeout-minutes: 15
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     steps:
@@ -303,7 +303,7 @@ jobs:
 
   integration:
     needs: [go, race, security, docker-validate, windows-cross-build]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     timeout-minutes: 15
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     steps:
@@ -322,7 +322,7 @@ jobs:
 
   determinism:
     needs: [go, race, security, docker-validate, windows-cross-build]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     timeout-minutes: 10
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
@@ -380,7 +380,7 @@ jobs:
   promote-dev-to-main:
     if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     needs: [go, race, security, docker-validate, windows-cross-build, commitlint, e2e, adversarial, accessibility, integration, windows-installer-validate]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     timeout-minutes: 10
     concurrency:
       group: cd-promote-main

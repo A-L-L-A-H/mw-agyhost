@@ -77,7 +77,7 @@ cosign verify-blob `
 
 ### Installer
 
-`deploy/inno/agyhost.iss` builds `mw-agyhost-setup-<version>-windows-amd64.exe` and `mw-agyhost-setup-<version>-windows-arm64.exe` in the release workflow. Both installers are per-user under `%LOCALAPPDATA%\Programs\A-L-L-A-H\AGY Host` with `PrivilegesRequired=lowest`. The release enforces: if `WINDOWS_SIGNING_PFX_B64` / `WINDOWS_SIGNING_PFX_PASSWORD` are absent, the publish step fails closed (installer is NOT uploaded). All uploads use the immutable-gate preflight (no `--clobber`, hash-compare on re-execute).
+`deploy/inno/agyhost.iss` builds `mw-agyhost-setup-<version>-windows-amd64.exe` and `mw-agyhost-setup-<version>-windows-arm64.exe` in the release workflow. Both installers are per-user under `%LOCALAPPDATA%\Programs\A-L-L-A-H\AGY Host` with `PrivilegesRequired=lowest`. The release enforces: if `WINDOWS_SIGNING_PFX_B64` / `WINDOWS_SIGNING_PFX_PASSWORD` are absent, the installers are still compiled and validated but the sign/cosign/publish steps are skipped — an unsigned installer is never uploaded — and the run reports a `::warning::` instead of failing the release. All uploads use the immutable-gate preflight (no `--clobber`, hash-compare on re-execute).
 
 ### Build from source
 

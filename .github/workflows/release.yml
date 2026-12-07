@@ -207,9 +207,29 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/DMyArch=arm64" "/DSourceDir=$((Get-Location).Path)\dist\stage-arm64" deploy\inno\agyhost.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # ---- P3: signing enforcement (fail closed) ----
+      # ---- P3: signing enforcement (never publish an unsigned installer) ----
+      # A missing certificate must not silently ship an unsigned installer, but
+      # it also must not fail the whole release: the archives produced by
+      # goreleaser are still valid, and the installer job already compiled both
+      # installers as a validation gate. So: warn loudly, skip publishing, and
+      # keep the run green. Unsigned installers are never uploaded.
+      - name: Check signing configuration
+        id: signing
+        env:
+          WINDOWS_SIGNING_PFX_B64: ${{ secrets.WINDOWS_SIGNING_PFX_B64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrEmpty($env:WINDOWS_SIGNING_PFX_B64) -or [string]::IsNullOrEmpty($env:WINDOWS_SIGNING_PFX_PASSWORD)) {
+            Write-Host "::warning::Windows code-signing secrets are not configured; installers were compiled and validated but will NOT be published. Unsigned installers are never published."
+            "configured=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "configured=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
       - name: Sign and verify installers (fail closed)
         id: sign
+        if: steps.signing.outputs.configured == 'true'
         env:
           WINDOWS_SIGNING_PFX_B64: ${{ secrets.WINDOWS_SIGNING_PFX_B64 }}
           WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
@@ -256,7 +276,9 @@ jobs:
 
       # ---- P7: cosign keyless sign the installer checksums ----
       - uses: sigstore/cosign-installer@3454372f43399081ed03b604cb2d021dabca52bb # v3.8.2
+        if: steps.signing.outputs.configured == 'true'
       - name: Build installer checksums manifest and sign (keyless)
+        if: steps.signing.outputs.configured == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -280,6 +302,7 @@ jobs:
 
       # ---- P4: immutable upload: no --clobber, preflight hash compare ----
       - name: Publish installers and checksums (immutable upload)
+        if: steps.signing.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

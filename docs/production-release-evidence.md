@@ -12,10 +12,10 @@ This record captures exact observed command outcomes and ISO timestamps from the
 
 ---
 
-## P3 — Signing enforcement (fail closed)
+## P3 — Signing enforcement (never publish unsigned)
 
-- **Observed**: 2026-12-07T14:42:04+07:00 — Release workflow updated with `WINDOWS_SIGNING_PFX_B64` / `WINDOWS_SIGNING_PFX_PASSWORD` env var checks in the `windows-installer` job. If either secret is absent, the job exits with `::error::` and the message: "WINDOWS_SIGNING_PFX_B64 / WINDOWS_SIGNING_PFX_PASSWORD are not configured; refusing to publish installers (fail closed)". Signtool sign + verify /pa only runs when both secrets are present.
-- **Owner files touched**: `.github/workflows/release.yml`
+- **Observed**: 2026-12-07T16:23:00+07:00 — Superseded the earlier hard-failure behaviour. A new `Check signing configuration` step records `steps.signing.outputs.configured`; the sign, cosign and publish steps are gated on it. When `WINDOWS_SIGNING_PFX_B64` / `WINDOWS_SIGNING_PFX_PASSWORD` are absent the run emits `::warning::Windows code-signing secrets are not configured; installers were compiled and validated but will NOT be published. Unsigned installers are never published.` and stays green. Unsigned installers are never uploaded, and the `sign` step keeps its inline emptiness check as defence if a secret disappears mid-run.
+- **Owner files touched**: `.github/workflows/release.yml`, `README.md`
 
 ---
 

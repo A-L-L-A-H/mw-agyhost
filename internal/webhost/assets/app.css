@@ -1,4 +1,6 @@
 :root {
+  color-scheme: dark;
+
   --bg: #0b1020;
   --surface: #141b30;
   --surface-raised: #1b2440;
@@ -15,6 +17,25 @@
   --space-4: 1.5rem;
   --radius: 8px;
   --font: 14px/1.5 system-ui, "Segoe UI", sans-serif;
+}
+
+/* Light palette. Dark stays the default in :root so the shipped dark look is
+   unchanged when the OS prefers dark; this block only re-points the tokens. */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+
+    --bg: #f7f9fc;
+    --surface: #ffffff;
+    --surface-raised: #eef2f9;
+    --border: #c7d2e4;
+    --text: #16203a;
+    --text-muted: #55617d;
+    --accent: #1a5fb4;
+    --ok: #1a7f4b;
+    --warn: #8a5a00;
+    --err: #b3261e;
+  }
 }
 
 * {
@@ -61,10 +82,16 @@ nav a {
   border: 1px solid transparent;
 }
 
-nav a:hover,
+nav a:hover {
+  border-color: var(--accent);
+}
+
+/* A same-colour border is not a focus indicator: keyboard users need a ring
+   that is distinguishable from the hover state. */
 nav a:focus-visible {
   border-color: var(--accent);
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 main {
@@ -138,6 +165,18 @@ pre {
   font-size: 1rem;
 }
 
+/* Error feedback. app.js already switches feedback elements to class="error",
+   so this rule is what makes those failures visible. */
+.error {
+  color: var(--err);
+  font-weight: 600;
+}
+
+output.error,
+pre.error {
+  border-color: var(--err);
+}
+
 .status {
   display: inline-flex;
   align-items: center;
@@ -145,25 +184,50 @@ pre {
   font-weight: 600;
 }
 
+/* Status cue: shape first, colour second. Each state owns a distinct
+   silhouette, so the indicator still reads in greyscale, under colour-vision
+   deficiency and in Windows High Contrast -- colour is only a second signal. */
 .status::before {
   content: "";
-  width: 0.6rem;
-  height: 0.6rem;
+  flex: none;
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  box-sizing: border-box;
+  /* unknown / default: hollow ring */
+  background: transparent;
+  border: 2px solid var(--text-muted);
   border-radius: 50%;
-  background: var(--text-muted);
 }
 
-.status-healthy::before {
+/* ok: solid disc */
+.status-healthy::before,
+.status-ready::before,
+.status-online::before,
+.status-approved::before {
   background: var(--ok);
+  border: 0;
+  border-radius: 50%;
 }
 
-.status-degraded::before {
+/* caution: triangle */
+.status-degraded::before,
+.status-pending::before,
+.status-expired::before {
   background: var(--warn);
+  border: 0;
+  border-radius: 0;
+  clip-path: polygon(50% 0%, 100% 100%, 0% 100%);
 }
 
+/* failure: square */
 .status-offline::before,
-.status-error::before {
+.status-error::before,
+.status-denied::before,
+.status-kill-switched::before {
   background: var(--err);
+  border: 0;
+  border-radius: 1px;
 }
 
 .warnings {
@@ -217,4 +281,102 @@ pre {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Windows High Contrast / forced colours: backgrounds collapse to the system
+   Canvas, so the shape-only status cue would disappear. Remap every token to a
+   system colour and switch status to a glyph. */
+@media (forced-colors: active) {
+  :root {
+    --bg: Canvas;
+    --surface: Canvas;
+    --surface-raised: Canvas;
+    --border: CanvasText;
+    --text: CanvasText;
+    --text-muted: GrayText;
+    --accent: LinkText;
+    --ok: CanvasText;
+    --warn: CanvasText;
+    --err: CanvasText;
+  }
+
+  .card,
+  output,
+  pre,
+  input,
+  select,
+  textarea,
+  button {
+    border: 1px solid CanvasText;
+  }
+
+  .status::before {
+    /* Scoped exception: without this the glyph below is repainted by the UA
+       and the shape cue is lost. Only system colour keywords are set here, so
+       the indicator keeps the user's High Contrast palette. */
+    forced-color-adjust: none;
+    clip-path: none;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    width: auto;
+    height: auto;
+    color: CanvasText;
+    font-weight: 700;
+    line-height: 1;
+    content: "?";
+  }
+
+  .status-healthy::before,
+  .status-ready::before,
+  .status-online::before,
+  .status-approved::before {
+    content: "\2713";
+  }
+
+  .status-degraded::before,
+  .status-pending::before,
+  .status-expired::before {
+    content: "!";
+  }
+
+  .status-offline::before,
+  .status-error::before,
+  .status-denied::before,
+  .status-kill-switched::before {
+    content: "\2715";
+  }
+
+  /* In forced colours every token collapses to CanvasText, so an error would
+     otherwise be told apart from normal text by weight alone. Give it a
+     warning glyph and a heavier border as a non-colour cue. */
+  .error::before {
+    content: "\26A0\FE0E";
+    font-weight: 700;
+  }
+
+  output.error,
+  pre.error {
+    border-width: 2px;
+  }
+
+  nav a:focus-visible,
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid Highlight;
+  }
 }

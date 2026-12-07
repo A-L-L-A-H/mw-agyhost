@@ -20,7 +20,7 @@ permissions:
 jobs:
   release-please:
     if: github.event_name == 'push' || github.event_name == 'workflow_call'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     concurrency:
       group: cd-release-main
       cancel-in-progress: false
@@ -111,7 +111,7 @@ jobs:
   goreleaser:
     if: (github.event_name == 'push' || github.event_name == 'workflow_call') && needs.release-please.outputs.release_created == 'true'
     needs: [release-please]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     permissions:
       contents: write
       id-token: write
@@ -193,7 +193,7 @@ jobs:
 
   goreleaser-backfill:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, default]
     permissions:
       contents: write
       id-token: write

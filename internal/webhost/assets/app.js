@@ -1072,6 +1072,17 @@
     return dt;
   }
 
+  function approvalDiffSummary(item) {
+    if (!item) {
+      return "—";
+    }
+    const action = item.action || "approval";
+    if (action === "kill-switch" && item.active !== undefined && item.active !== null) {
+      return "kill-switch: " + (item.active ? "Released -> Engaged" : "Engaged -> Released");
+    }
+    return action + " (" + (item.tier || "unknown tier") + ")";
+  }
+
   function renderApprovalCard(item, onDecision) {
     const card = document.createElement("li");
     card.className = "card approval-card";
@@ -1091,6 +1102,8 @@
     const facts = document.createElement("dl");
     facts.className = "approval-facts";
     facts.appendChild(approvalField("Plan", item.id || "—"));
+    facts.appendChild(approvalField("Diff summary", approvalDiffSummary(item)));
+    facts.appendChild(approvalField("Risk tier", item.tier || "—"));
     facts.appendChild(approvalField("Requested state", item.active === undefined || item.active === null ? "—" : item.active ? "Engaged" : "Released"));
     facts.appendChild(approvalField("Rollback ID", item.rollback_id || "—"));
     facts.appendChild(approvalField("Plan hash", item.plan_hash || "—"));
@@ -1124,7 +1137,7 @@
     confirmInput.spellcheck = false;
     confirmInput.setAttribute("aria-label", "Typed confirmation for " + (item.action || "approval"));
 
-    approve.addEventListener("click", function () {
+    function submitApprove() {
       const confirm = confirmInput.value.trim();
       if (confirm !== "CONFIRM") {
         setApprovalFeedback("Type CONFIRM to approve this request.", true);
@@ -1132,6 +1145,14 @@
         return;
       }
       onDecision(item, "approve", confirm);
+    }
+
+    approve.addEventListener("click", submitApprove);
+    confirmInput.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        submitApprove();
+      }
     });
     defer.addEventListener("click", function () {
       onDecision(item, "defer", "");
@@ -1291,6 +1312,8 @@
           // still applies for this page view.
         }
         setThemeFeedback("Theme set to " + current + " on this device.");
+        // Keep the Settings "Theme preference" fact in sync with the choice.
+        setSettingsFact("settings-theme", current);
       });
     });
 
@@ -1298,7 +1321,97 @@
     if (saveButton) {
       saveButton.addEventListener("click", function () {
         setThemeFeedback("Theme saved on this device.");
+        setSettingsFact("settings-theme", current);
       });
+    }
+  }
+
+  // ---- Settings facts hydration ------------------------------------------------
+  // The /api/config endpoint is read-only and returns display fields only:
+  // safety tier, egress, data directory, report schedule and chat backend. No
+  // API keys, tokens, passwords or credential-bearing URLs are ever rendered.
+  // Every value is inserted with textContent, so a hostile configuration value
+  // can never inject markup.
+
+  function setSettingsFact(id, value) {
+    const el = document.getElementById(id);
+    if (!el) {
+      return;
+    }
+    el.textContent = value === undefined || value === null || value === "" ? "—" : String(value);
+  }
+
+  function setSettingsConfigStatus(message, isError) {
+    const status = document.getElementById("settings-config-status");
+    if (!status) {
+      return;
+    }
+    status.textContent = message;
+    status.className = isError ? "error" : "muted";
+  }
+
+  // egressLabel renders the egress posture without overstating it.
+  function egressLabel(egress, loopbackOnly) {
+    const value = String(egress || "").toLowerCase();
+    if (value === "deny") {
+      return loopbackOnly ? "Deny (loopback-only listeners)" : "Deny";
+    }
+    if (value === "allow") {
+      return "Allow";
+    }
+    return "Unknown";
+  }
+
+  // reportScheduleLabel describes the configured schedule and whether the
+  // reporting job is actually switched on.
+  function reportScheduleLabel(schedule, enabled) {
+    const time = String(schedule || "").trim();
+    if (!time) {
+      return enabled ? "Enabled (no schedule configured)" : "Disabled";
+    }
+    return enabled ? "Daily at " + time + " (local time)" : "Disabled (schedule " + time + ")";
+  }
+
+  // applyChatBackend selects the backend radio that matches the running
+  // configuration. The fieldset stays disabled: the backend is read at
+  // startup, so the control is informational and must not look editable.
+  function applyChatBackend(backend) {
+    const name = String(backend || "").trim().toLowerCase();
+    if (!name) {
+      return;
+    }
+    const radios = document.querySelectorAll('input[name="chat-backend"]');
+    Array.prototype.forEach.call(radios, function (radio) {
+      radio.checked = radio.value === name;
+    });
+  }
+
+  async function initSettingsFacts() {
+    const tier = document.getElementById("settings-safety-tier");
+    if (!tier) {
+      return;
+    }
+    try {
+      const cfg = (await getJSON("/api/config")) || {};
+      setSettingsFact("settings-safety-tier", cfg.safety_tier);
+      setSettingsFact("settings-egress", egressLabel(cfg.egress, cfg.loopback_only));
+      setSettingsFact("settings-data-dir", cfg.data_dir);
+      setSettingsFact("settings-report-schedule", reportScheduleLabel(cfg.report_schedule, cfg.report_enabled));
+      setSettingsFact("settings-chat-backend", cfg.chat_backend);
+      // The theme is a per-device preference held in localStorage, not in the
+      // host configuration, so it is read from the browser and never requested
+      // from the server.
+      setSettingsFact("settings-theme", storedTheme());
+      applyChatBackend(cfg.chat_backend);
+      setSettingsConfigStatus("Host configuration loaded (read-only).", false);
+    } catch (err) {
+      // Fail honestly: say the configuration could not be read instead of
+      // leaving stale placeholder text that looks like a real value.
+      ["settings-safety-tier", "settings-egress", "settings-data-dir", "settings-report-schedule", "settings-chat-backend"].forEach(function (id) {
+        setSettingsFact(id, "Unavailable");
+      });
+      setSettingsFact("settings-theme", storedTheme());
+      setSettingsConfigStatus("Could not load host configuration: " + err.message, true);
     }
   }
 
@@ -1428,6 +1541,7 @@
 
     refreshStatus();
     initChatHistory();
+    initSettingsFacts();
   }
 
   function initChatHistory() {
@@ -1467,12 +1581,15 @@
     loadHistory();
   }
 
+  // There is no mesh endpoint in this build. Keep the page honest: it is a
+  // reserved, read-only place-holder and must not claim to have loaded state.
   function initMesh() {
     const out = document.getElementById("mesh-output");
     if (!out) {
       return;
     }
-    out.textContent = "Mesh registry is loopback-only and read-only in this build.";
+    out.textContent = "Reserved; no local mesh data is available.";
+    out.className = "";
   }
 
   function initDoctor() {
@@ -1492,6 +1609,102 @@
     getJSON("/api/taskos").then(function (v) { show(taskos, v); }).catch(function (e) { fail(taskos, e); });
   }
 
+  // Observatory is a local-only, read-only informational action. Confirming
+  // the consent dialog only asks the server to record a local audit entry;
+  // no service is started and no state is mutated. The UI says so explicitly
+  // and every response is rendered with textContent (no innerHTML anywhere).
+  function initObservatory() {
+    const startButton = document.getElementById("observatory-start");
+    const confirmButton = document.getElementById("observatory-confirm");
+    const cancelButton = document.getElementById("observatory-cancel");
+    const modal = document.getElementById("observatory-modal");
+    const feedback = document.getElementById("observatory-feedback");
+    if (!startButton || !confirmButton || !cancelButton || !modal) {
+      return;
+    }
+
+    function setFeedback(message, isError) {
+      if (feedback) {
+        feedback.textContent = message;
+        feedback.className = isError ? "error" : "muted";
+      }
+    }
+
+    function setBusy(busy) {
+      startButton.disabled = busy;
+      confirmButton.disabled = busy;
+      if (!busy) {
+        startButton.removeAttribute("aria-busy");
+        confirmButton.removeAttribute("aria-busy");
+      } else {
+        startButton.setAttribute("aria-busy", "true");
+        confirmButton.setAttribute("aria-busy", "true");
+      }
+    }
+
+    async function recordStart() {
+      setBusy(true);
+      setFeedback("Recording local Observatory entry…", false);
+      try {
+        const res = await fetch("/api/integrations/observatory/start", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: csrfHeaders(),
+        });
+        const body = await res.json().catch(function () {
+          return {};
+        });
+        if (!res.ok) {
+          throw new Error(body.error ? body.error : "HTTP " + res.status);
+        }
+        setFeedback("Observatory start recorded locally (no service was started or changed).", false);
+      } catch (err) {
+        setFeedback("Could not record Observatory start: " + err.message, true);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    startButton.addEventListener("click", function () {
+      setFeedback("", false);
+      if (typeof modal.showModal === "function") {
+        modal.showModal();
+      } else {
+        // Fallback for environments without <dialog> support.
+        modal.setAttribute("open", "");
+      }
+    });
+
+    cancelButton.addEventListener("click", function () {
+      if (typeof modal.close === "function") {
+        modal.close();
+      } else {
+        modal.removeAttribute("open");
+      }
+      setFeedback("Observatory start cancelled. Nothing was recorded.", false);
+    });
+
+    confirmButton.addEventListener("click", function () {
+      if (typeof modal.close === "function") {
+        modal.close();
+      } else {
+        modal.removeAttribute("open");
+      }
+      recordStart();
+    });
+
+    modal.addEventListener("cancel", function (ev) {
+      // Escape key: treat as explicit cancellation, nothing recorded.
+      ev.preventDefault();
+      if (typeof modal.close === "function") {
+        modal.close();
+      } else {
+        modal.removeAttribute("open");
+      }
+      setFeedback("Observatory start cancelled. Nothing was recorded.", false);
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     initThemePreference();
     initChat();
@@ -1501,5 +1714,6 @@
     initSettings();
     initMesh();
     initDoctor();
+    initObservatory();
   });
 })();

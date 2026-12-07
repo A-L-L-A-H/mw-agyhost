@@ -366,6 +366,55 @@ func TestWebHostIntegrationsCapabilitiesIncludesLatency(t *testing.T) {
 	}
 }
 
+func TestWebHostMeshPageIsReservedReadOnly(t *testing.T) {
+	_, get := startServer(t)
+
+	w := get("/mesh")
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `id="mesh-heading"`) || !strings.Contains(body, "Mesh registry -- reserved") {
+		t.Fatal("mesh page missing clear reserved heading")
+	}
+	if !strings.Contains(body, "read-only") || !strings.Contains(body, "no live registry data") {
+		t.Fatal("mesh page missing honest read-only/no-data copy")
+	}
+	if !strings.Contains(body, `id="mesh-output"`) {
+		t.Fatal("mesh page missing status output")
+	}
+	if !strings.Contains(body, `aria-live="polite"`) || !strings.Contains(body, `role="status"`) {
+		t.Fatal("mesh page missing polite live status region")
+	}
+	if !strings.Contains(body, "Reserved; no local mesh data is available.") || strings.Contains(strings.ToLower(body), "loading mesh state") {
+		t.Fatal("mesh page must show reserved state, not a misleading loading state")
+	}
+}
+
+func TestWebHostApprovalsDiffRiskPreview(t *testing.T) {
+	_, get := startServer(t)
+
+	w := get("/approvals")
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /approvals, got %d", w.Code)
+	}
+	page := w.Body.String()
+	if !strings.Contains(page, `id="approvals-list"`) || !strings.Contains(page, `id="approvals-feedback"`) {
+		t.Fatal("approvals page missing queue list or live feedback region")
+	}
+
+	js := get("/assets/app.js")
+	if js.Code != http.StatusOK {
+		t.Fatalf("expected 200 for app.js, got %d", js.Code)
+	}
+	body := js.Body.String()
+	for _, token := range []string{"approvalDiffSummary", "Diff summary", "Risk tier", "Rollback ID", "Plan hash", "Type CONFIRM"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("app.js missing approvals diff/risk token %q", token)
+		}
+	}
+}
+
 func TestWebHostAppJSNoSyntaxErrors(t *testing.T) {
 	_, get := startServer(t)
 

@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/A-L-L-A-H/mw-agyhost/internal/config"
 	"github.com/A-L-L-A-H/mw-agyhost/internal/daemon"
+	"github.com/A-L-L-A-H/mw-agyhost/internal/instance"
 )
 
 func TestNewProductionHostRequiresPersistedDaemonState(t *testing.T) {
@@ -91,4 +93,37 @@ func TestNewProductionHostInjectsDaemonAndApprovals(t *testing.T) {
 
 func newDaemonForTest(cfg config.Config, dataDir string) *daemon.Server {
 	return daemon.NewServer(cfg, dataDir)
+}
+
+// TestRunRefusesSecondInstance proves the production entry point takes the
+// single-instance slot: the first call succeeds, a second call is refused with
+// the already-running error, and the slot is free again after the release
+// function returned by the first call is invoked.
+//
+// The test is non-vacuous: with the guard removed from run(), the second call
+// would succeed and this test would fail.
+func TestRunRefusesSecondInstance(t *testing.T) {
+	slotName := `Local\A-L-L-A-H.AGYHost.MainTest.` + filepath.Base(t.TempDir())
+	release, err := runWithName(slotName)
+	if err != nil {
+		t.Fatalf("first runWithName() failed: %v", err)
+	}
+	if release == nil {
+		t.Fatal("runWithName() must return a release function")
+	}
+
+	if _, err := runWithName(slotName); !errors.Is(err, instance.ErrAlreadyRunning) {
+		release()
+		t.Fatalf("a second runWithName() must be refused with instance.ErrAlreadyRunning, got %v", err)
+	}
+
+	release()
+
+	// After the release the slot must be claimable again, otherwise a
+	// legitimate restart of the tray would be permanently blocked.
+	release2, err := runWithName(slotName)
+	if err != nil {
+		t.Fatalf("runWithName() after release must succeed, got %v", err)
+	}
+	release2()
 }

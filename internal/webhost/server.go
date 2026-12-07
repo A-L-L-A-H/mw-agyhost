@@ -190,12 +190,19 @@ func (s *Server) Start(ctx context.Context) error {
 		_ = s.http.Close()
 	}()
 	go func() { _ = s.http.Serve(ln) }()
+
+	// Load chat session history into memory on startup.
+	if err := DefaultChatSessionMgr.Start(ctx); err != nil {
+		return fmt.Errorf("start chat session manager: %w", err)
+	}
+
 	return nil
 }
 
 func (s *Server) Addr() string { return s.addr }
 
 func (s *Server) Stop() error {
+	_ = DefaultChatSessionMgr.Stop()
 	if s.http != nil {
 		return s.http.Close()
 	}

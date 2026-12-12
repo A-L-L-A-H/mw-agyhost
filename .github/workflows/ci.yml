@@ -176,7 +176,7 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
       - name: grype scan
-        uses: anchore/scan-action@869c549e657a088dc0441b08ce4fc0ecdac2bb65 # v5.3.0
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           fail-build: false
           severity-cutoff: high

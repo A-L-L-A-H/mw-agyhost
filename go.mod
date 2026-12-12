@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/robfig/cron/v3 v3.0.1
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
